@@ -1,4 +1,5 @@
 import '../../model/db_exception.dart';
+import '../../model/read_consistency.dart';
 import '../../model/result_status.dart';
 import '../../model/result_type.dart';
 import '../../model/sparse_vector_data.dart';
@@ -55,6 +56,7 @@ class QueryCondition {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   })? _cachedPureVectorMatch;
 
   /// Hot-path cache set by [matchText] when the condition is still a pure
@@ -1212,6 +1214,7 @@ class QueryCondition {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   })? tryExtractPureVectorMatch() {
     if ((_retrievalFlags & _retrievalMaskVector) == 0) return null;
     final cached = _cachedPureVectorMatch;
@@ -1261,6 +1264,7 @@ class QueryCondition {
       searchDepth: payload['searchDepth'] as int?,
       distanceThreshold: (payload['distanceThreshold'] as num?)?.toDouble(),
       minScore: (payload['minScore'] as num?)?.toDouble(),
+      consistency: _parseReadConsistency(payload['consistency']),
     );
   }
 
@@ -1396,6 +1400,7 @@ class QueryCondition {
       int? searchDepth,
       double? distanceThreshold,
       double? minScore,
+      ReadConsistency? consistency,
     })? vector,
     ({
       String field,
@@ -1480,6 +1485,21 @@ class QueryCondition {
     return qc;
   }
 
+  static ReadConsistency? _parseReadConsistency(dynamic raw) {
+    if (raw is ReadConsistency) return raw;
+    if (raw is String) {
+      switch (raw.toLowerCase()) {
+        case 'auto':
+          return ReadConsistency.auto;
+        case 'strong':
+          return ReadConsistency.strong;
+        case 'eventual':
+          return ReadConsistency.eventual;
+      }
+    }
+    return null;
+  }
+
   static ({
     String field,
     VectorData vector,
@@ -1487,6 +1507,7 @@ class QueryCondition {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   })? _parseVectorLeaf(Map<String, dynamic> condition) {
     if (condition.length != 1) return null;
     final entry = condition.entries.first;
@@ -1509,6 +1530,7 @@ class QueryCondition {
       searchDepth: payload['searchDepth'] as int?,
       distanceThreshold: (payload['distanceThreshold'] as num?)?.toDouble(),
       minScore: (payload['minScore'] as num?)?.toDouble(),
+      consistency: _parseReadConsistency(payload['consistency']),
     );
   }
 
@@ -1578,6 +1600,7 @@ class QueryCondition {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   }) {
     final payload = <String, dynamic>{
       'vector': queryVector,
@@ -1585,6 +1608,7 @@ class QueryCondition {
       if (searchDepth != null) 'searchDepth': searchDepth,
       if (distanceThreshold != null) 'distanceThreshold': distanceThreshold,
       if (minScore != null) 'minScore': minScore,
+      if (consistency != null) 'consistency': consistency,
     };
 
     final cleanField = field.contains('.') ? field.split('.').last : field;
@@ -1599,6 +1623,7 @@ class QueryCondition {
         searchDepth: searchDepth,
         distanceThreshold: distanceThreshold,
         minScore: minScore,
+        consistency: consistency,
       );
     }
     return this;
@@ -1655,6 +1680,7 @@ class QueryCondition {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   }) {
     final result = _orForRetrieval().matchVector(
       field,
@@ -1663,6 +1689,7 @@ class QueryCondition {
       searchDepth: searchDepth,
       distanceThreshold: distanceThreshold,
       minScore: minScore,
+      consistency: consistency,
     );
     // OR branch is never a pure single-vector query.
     _cachedPureVectorMatch = null;

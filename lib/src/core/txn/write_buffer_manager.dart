@@ -95,6 +95,13 @@ class WriteBufferManager {
         schema: table.schema,
         pk: recordId,
       );
+      final vim = _dataStore.vectorIndexManager;
+      if (vim != null && vim.hasActivePendingOverlay(tableUid)) {
+        vim.onPendingPkEvictedSync(tableUid, recordId);
+        if (!trees.hasPendingWritesForUid(tableUid)) {
+          vim.onPendingTableCleared(tableUid);
+        }
+      }
     }
     if (_writeQueue.isNotEmpty) {
       _writeQueue
@@ -161,6 +168,8 @@ class WriteBufferManager {
         changedFields: changedFields,
       );
     }
+    _dataStore.vectorIndexManager
+        ?.notifyPendingPkMutated(table.tableUid, recordId);
 
     if (!skipQueueEnqueue && effective != null) {
       _dataStore.backgroundWriteScheduler.handleOnlineWrite(table, recordId);
@@ -263,6 +272,8 @@ class WriteBufferManager {
         changedFields: changedFields,
       );
     }
+    _dataStore.vectorIndexManager
+        ?.notifyPendingPkMutated(table.tableUid, recordId);
 
     if (!skipQueueEnqueue && effective != null) {
       _dataStore.backgroundWriteScheduler.handleOnlineWrite(table, recordId);
@@ -373,6 +384,10 @@ class WriteBufferManager {
       ));
     }
 
+    if (batchTxId == null) {
+      _dataStore.vectorIndexManager
+          ?.notifyPendingBatchMutated(tableUid, recordIds);
+    }
     _emitSizeChanged();
     CrontabManager.notifyActivity();
   }
@@ -416,6 +431,8 @@ class WriteBufferManager {
       ));
     }
 
+    _dataStore.vectorIndexManager
+        ?.notifyPendingBatchMutated(tableUid, recordIds);
     _emitSizeChanged();
     CrontabManager.notifyActivity();
     return true;
@@ -474,6 +491,8 @@ class WriteBufferManager {
       ));
     }
 
+    _dataStore.vectorIndexManager
+        ?.notifyPendingBatchMutated(tableUid, recordIds);
     _emitSizeChanged();
     CrontabManager.notifyActivity();
   }
@@ -554,6 +573,10 @@ class WriteBufferManager {
       _writeQueue.addAll(pendingQueue);
     }
 
+    if (batchTxId == null) {
+      _dataStore.vectorIndexManager
+          ?.notifyPendingBatchMutated(table.tableUid, recordIds);
+    }
     _emitSizeChanged();
     CrontabManager.notifyActivity();
   }
@@ -614,6 +637,8 @@ class WriteBufferManager {
       }
     }
 
+    _dataStore.vectorIndexManager
+        ?.notifyPendingBatchMutated(tableUid, recordIds);
     _emitSizeChanged();
     CrontabManager.notifyActivity();
   }

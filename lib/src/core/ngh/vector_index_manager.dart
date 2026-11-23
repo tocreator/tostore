@@ -6,27 +6,33 @@ import 'package:path/path.dart' as p;
 
 import '../../handler/logger.dart';
 import '../../handler/platform_handler.dart';
+import '../../model/buffer_entry.dart';
 import '../../model/global_config.dart';
 import '../../model/index_entry.dart';
 import '../../model/ngh_index_meta.dart';
 import '../../model/parallel_journal_entry.dart';
 import '../../model/query_result.dart';
+import '../../model/read_consistency.dart';
 import '../../model/table_context.dart';
 import '../../model/table_identity.dart';
 import '../../model/table_schema.dart';
 import '../../upgrade/legacy_ngh/legacy_ngh_io.dart';
 import '../../upgrade/legacy_ngh/legacy_ngh_search.dart';
+import '../btree/buffer_tree_store.dart';
 import '../compute/workload_scheduler.dart';
 import '../compute/yield_controller.dart';
 import '../engine/data_store_impl.dart';
 import '../maintenance/prewarm_budget_ledger.dart';
 import '../maintenance/resource_manager.dart';
+import '../txn/transaction_context.dart';
 import 'ngh_graph_engine.dart';
 import 'ngh_null_floor_estimator.dart';
 import 'ngh_page.dart';
 import 'ngh_partition_manager.dart';
+import 'ngh_pending_overlay_index.dart';
 import 'vector_cache.dart';
 import 'vector_quantizer.dart';
+import 'vector_score_calibrator.dart';
 
 /// Manages all NGH vector indexes for the data store.
 class VectorIndexManager {
@@ -89,9 +95,111 @@ class VectorIndexManager {
   /// Pending-delete PK sets while PK locator backfill is incomplete.
   final Map<String, Set<String>> _pendingDeleteCache = {};
 
-  /// Hot field → vector indexUid resolution cache.
+  /// Hot field → vector descriptor resolution cache.
   /// Key: "$tableUid/$fieldName"
-  final Map<String, IndexUid?> _fieldIndexUidCache = {};
+  final Map<String, _VectorFieldDescriptor?> _fieldDescriptorCache = {};
+
+  /// Disk-meta negative cache for newly created / never-flushed vector indexes.
+  /// Key: "$tableUid/$indexUid"
+  final Set<String> _knownMissingMetaKeys = <String>{};
+
+  /// Tables that currently have an activated in-memory pending vector overlay.
+  /// Unactivated tables bypass write-path notifications in O(1) (~3ns).
+  final Set<TableUid> _activePendingTables = <TableUid>{};
+
+  /// Activated pending overlays by "$tableUid/$indexUid" (LinkedHashMap in
+  /// LRU order: oldest at head, most-recently-accessed at tail).
+  final Map<String, _PendingOverlayState> _pendingOverlays =
+      <String, _PendingOverlayState>{};
+
+  /// Tracks the tail (MRU) overlay to skip redundant LinkedHashMap moves on
+  /// consecutive queries against the same hot vector index.
+  _PendingOverlayState? _mruOverlay;
+
+  /// Fast table-level lookup for write-path dirty-PK tracking and flush evict.
+  final Map<TableUid, List<_PendingOverlayState>> _overlaysByTable =
+      <TableUid, List<_PendingOverlayState>>{};
+
+  /// Coalesces concurrent async initial-hydration / large-delta syncs per index.
+  final Map<String, Future<void>> _overlaySyncInFlight =
+      <String, Future<void>>{};
+
+  /// Max pending/dirty/txn entries handled on the zero-await synchronous path.
+  static const int _syncOverlayWorkLimit = 512;
+
+  /// Max unconsumed dirty PK mutations tolerated on an idle hydrated overlay
+  /// before releasing the derived tree and de-registering until next search.
+  static const int _maxIdleDirtyPks = 4096;
+
+  /// Hard upper bound for [dirtyPks] while an async hydration/sync is in flight,
+  /// preventing unbounded growth, sync livelock, or frame spikes under heavy
+  /// concurrent writes.
+  static const int _maxSyncDirtyPks = 8192;
+
+  /// Idle duration (ms) after which a pending overlay becomes eligible for
+  /// early reclamation under [ResourceStatus.warning] memory pressure.
+  static const int _idleOverlayEvictMs = 30000;
+
+  /// Monotonic clock shared by O(1) ring-buffer write/build activity trackers
+  /// (shift by 10 ≈ 1.024s per bucket; immune to wall-clock adjustments).
+  final Stopwatch _activityClock = Stopwatch()..start();
+
+  /// Optional test-only clock offset (ms) to exercise window expiry/recovery
+  /// deterministically without wall-clock sleeps. Zero in production.
+  int _activityClockOffsetMs = 0;
+
+  /// Per-table O(1) sliding-window write & overlay-build activity trackers
+  /// used by [ReadConsistency.auto] to detect sustained/bulk write pressure.
+  final Map<TableUid, _VectorWriteActivityTracker> _writeActivityByTable =
+      <TableUid, _VectorWriteActivityTracker>{};
+
+  /// Sliding-window thresholds for [ReadConsistency.auto] frequency protection.
+  static const int _autoQuietRecoverySec = 8;
+  static const int _autoMaxBuildsPerWindow = 6;
+  static const int _autoMaxActiveWriteSeconds = 6;
+  static const int _autoMaxWriteOpsPerWindow = 32;
+
+  @pragma('vm:prefer-inline')
+  int _currentActivitySec() =>
+      (_activityClock.elapsedMilliseconds + _activityClockOffsetMs) >> 10;
+
+  /// Dimension-aware pending-record cap for [ReadConsistency.auto] cold build.
+  @pragma('vm:prefer-inline')
+  static int _autoMaxColdPendingForDims(int dims) =>
+      dims <= 128 ? 256 : (dims <= 512 ? 128 : 64);
+
+  /// Dimension-aware dirty-PK cap for [ReadConsistency.auto] incremental sync.
+  @pragma('vm:prefer-inline')
+  static int _autoMaxDirtySyncForDims(int dims) =>
+      dims <= 128 ? 64 : (dims <= 512 ? 32 : 16);
+
+  /// Dimension-aware sliding-window cumulative write-row cap for
+  /// [ReadConsistency.auto] (ensures bulk batches with thousands of rows are
+  /// caught immediately even when recorded as a single batch op).
+  @pragma('vm:prefer-inline')
+  static int _autoMaxWriteRowsForDims(int dims) =>
+      dims <= 128 ? 512 : (dims <= 512 ? 256 : 128);
+
+  /// Test helper: advance the monotonic activity clock without real sleeps.
+  void advanceActivityClockForTest(Duration delta) {
+    _activityClockOffsetMs += delta.inMilliseconds;
+  }
+
+  /// Record O(1) write activity for a vector-indexed table.
+  @pragma('vm:prefer-inline')
+  void _recordTableWriteActivity(TableUid tableUid, {required int rows}) {
+    final tracker =
+        _writeActivityByTable[tableUid] ??= _VectorWriteActivityTracker();
+    tracker.recordWrite(_currentActivitySec(), rows: rows);
+  }
+
+  /// Record O(1) overlay build/sync activity for a vector-indexed table.
+  @pragma('vm:prefer-inline')
+  void _recordOverlayBuildActivity(TableUid tableUid) {
+    final tracker =
+        _writeActivityByTable[tableUid] ??= _VectorWriteActivityTracker();
+    tracker.recordBuild(_currentActivitySec());
+  }
 
   /// Last applied budgets; skip reconfigure when ResourceManager re-syncs
   /// with unchanged thresholds.
@@ -195,24 +303,266 @@ class VectorIndexManager {
     );
   }
 
-  IndexUid? _resolveVectorIndexUid(TableContext table, String fieldName) {
+  _VectorFieldDescriptor? _resolveVectorDescriptor(
+    TableContext table,
+    String fieldName,
+  ) {
     final cacheKey = '${table.tableUid.value}/$fieldName';
-    if (_fieldIndexUidCache.containsKey(cacheKey)) {
-      return _fieldIndexUidCache[cacheKey];
+    if (_fieldDescriptorCache.containsKey(cacheKey)) {
+      return _fieldDescriptorCache[cacheKey];
     }
     final vectorIndexes =
         _dataStore.tableMetaManager?.getVectorIndexesFor(table.schema) ??
             const <IndexSchema>[];
-    IndexUid? resolved;
+    _VectorFieldDescriptor? resolved;
     for (final idx in vectorIndexes) {
       if (idx.fields.contains(fieldName)) {
-        resolved = idx.indexUid;
+        FieldSchema? fieldSchema;
+        for (final f in table.schema.fields) {
+          if (f.name == fieldName) {
+            fieldSchema = f;
+            break;
+          }
+        }
+        final dims = fieldSchema != null
+            ? _dimensionsFromField(fieldSchema)
+            : _legacyDefaultDimensions;
+        final metric =
+            idx.vectorConfig?.distanceMetric ?? VectorDistanceMetric.cosine;
+        resolved = _VectorFieldDescriptor(
+          indexUid: idx.indexUid,
+          dimensions: dims,
+          metric: metric,
+        );
         break;
       }
     }
-    _fieldIndexUidCache[cacheKey] = resolved;
+    _fieldDescriptorCache[cacheKey] = resolved;
     return resolved;
   }
+
+  IndexUid? _resolveVectorIndexUid(TableContext table, String fieldName) =>
+      _resolveVectorDescriptor(table, fieldName)?.indexUid;
+
+  // =====================================================================
+  // Pending Overlay Lifecycle Hooks (Zero I/O, O(1) Unactivated Fast-Path)
+  // =====================================================================
+
+  /// O(1) check whether [tableUid] has an activated pending vector overlay.
+  @pragma('vm:prefer-inline')
+  bool hasActivePendingOverlay(TableUid tableUid) =>
+      _activePendingTables.isNotEmpty &&
+      _activePendingTables.contains(tableUid);
+
+  /// Record a single pending PK mutation for activated vector overlays.
+  ///
+  /// Unactivated tables return immediately in O(1) with zero allocations.
+  /// Hydrated overlays that stop being queried and accumulate excessive delta
+  /// PKs automatically deactivate to prevent unbounded [dirtyPks] growth.
+  @pragma('vm:prefer-inline')
+  void notifyPendingPkMutated(TableUid tableUid, String pk) {
+    final hasVector =
+        _dataStore.tableMetaManager?.hasVectorIndexForUid(tableUid) ?? false;
+    if (hasVector) {
+      _recordTableWriteActivity(tableUid, rows: 1);
+    }
+    if (_activePendingTables.isEmpty ||
+        !_activePendingTables.contains(tableUid)) {
+      return;
+    }
+    final list = _overlaysByTable[tableUid];
+    if (list == null) return;
+    for (int i = list.length - 1; i >= 0; i--) {
+      final state = list[i];
+      final syncBusy = _overlaySyncInFlight.containsKey(state.key);
+      if (!state.hydrated && !syncBusy) {
+        continue;
+      }
+      if (syncBusy) {
+        if (state.pendingRebuildAfterSync) continue;
+        if (state.dirtyPks.length >= _maxSyncDirtyPks) {
+          state.generation++;
+          state.dirtyPks.clear();
+          state.pendingRebuildAfterSync = true;
+          continue;
+        }
+        state.dirtyPks.add(pk);
+        continue;
+      }
+      state.dirtyPks.add(pk);
+      if (state.dirtyPks.length > _maxIdleDirtyPks) {
+        _removeOverlayState(state);
+      }
+    }
+  }
+
+  /// Record a batch of pending PK mutations for activated vector overlays.
+  ///
+  /// Non-vector tables return immediately in O(1) with zero allocations.
+  @pragma('vm:prefer-inline')
+  void notifyPendingBatchMutated(TableUid tableUid, List<String> pks) {
+    if (pks.isEmpty) return;
+    final hasVector =
+        _dataStore.tableMetaManager?.hasVectorIndexForUid(tableUid) ?? false;
+    if (hasVector) {
+      _recordTableWriteActivity(tableUid, rows: pks.length);
+    }
+    if (_activePendingTables.isEmpty ||
+        !_activePendingTables.contains(tableUid)) {
+      return;
+    }
+    final list = _overlaysByTable[tableUid];
+    if (list == null) return;
+    for (int i = list.length - 1; i >= 0; i--) {
+      final state = list[i];
+      final syncBusy = _overlaySyncInFlight.containsKey(state.key);
+      if (!state.hydrated && !syncBusy) {
+        continue;
+      }
+      if (syncBusy) {
+        if (state.pendingRebuildAfterSync) continue;
+        if (state.dirtyPks.length + pks.length > _maxSyncDirtyPks) {
+          state.generation++;
+          state.dirtyPks.clear();
+          state.pendingRebuildAfterSync = true;
+          continue;
+        }
+        state.dirtyPks.addAll(pks);
+        continue;
+      }
+      if (state.dirtyPks.length + pks.length > _maxIdleDirtyPks) {
+        _removeOverlayState(state);
+        continue;
+      }
+      state.dirtyPks.addAll(pks);
+    }
+  }
+
+  /// Immediately evict [pk] from all activated pending overlays in the exact
+  /// same synchronous block as `pendingRecordCache.removePoint2`.
+  ///
+  /// Eliminates any mid-yield race window between `pendingRecordCache` removal
+  /// and batch-end cleanup where sync searches could otherwise see Disk release
+  /// [pk] while the overlay slot is still live (causing duplicate PKs or
+  /// evictee slots crowding remaining pending vectors out of topK).
+  @pragma('vm:prefer-inline')
+  void onPendingPkEvictedSync(TableUid tableUid, String pk) {
+    if (_activePendingTables.isEmpty ||
+        !_activePendingTables.contains(tableUid)) {
+      return;
+    }
+    final list = _overlaysByTable[tableUid];
+    if (list == null || list.isEmpty) {
+      _activePendingTables.remove(tableUid);
+      return;
+    }
+    for (int i = 0; i < list.length; i++) {
+      final state = list[i];
+      state.dirtyPks.remove(pk);
+      state.index.removePk(pk);
+    }
+  }
+
+  /// Finalize activated pending overlays after [BufferTreeStore] finishes or
+  /// yields out of a flushed-eviction batch.
+  ///
+  /// When [tableStillHasPending] is false, completely destroys and de-registers
+  /// the overlays so all scratch buffers are freed and subsequent writes return
+  /// to the zero-overhead unactivated fast path. Otherwise resets fragmented
+  /// trees (`needsRebuild`) or runs cooperative tombstone compaction using
+  /// [YieldController] so UI frames stay smooth.
+  Future<void> onPendingEvictionFinishedAsync(
+    TableUid tableUid, {
+    required bool tableStillHasPending,
+    YieldController? yieldController,
+  }) async {
+    if (_activePendingTables.isEmpty ||
+        !_activePendingTables.contains(tableUid)) {
+      return;
+    }
+    final list = _overlaysByTable[tableUid];
+    if (list == null || list.isEmpty) {
+      _activePendingTables.remove(tableUid);
+      return;
+    }
+    if (!tableStillHasPending) {
+      // Pending buffer drained: completely release all tree and scratch memory
+      // and de-register the table so pure-write workloads stay zero-overhead.
+      onPendingTableCleared(tableUid);
+      return;
+    }
+    // Snapshot states and generations before awaiting cooperative compaction so
+    // concurrent clears or table drops cannot mutate the iteration list.
+    final snapshot = List<_PendingOverlayState>.of(list, growable: false);
+    for (int i = snapshot.length - 1; i >= 0; i--) {
+      final state = snapshot[i];
+      if (!identical(_pendingOverlays[state.key], state)) continue;
+      if (state.index.needsRebuild) {
+        if (!_overlaySyncInFlight.containsKey(state.key)) {
+          _removeOverlayState(state);
+        } else {
+          state.pendingRebuildAfterSync = true;
+        }
+        continue;
+      }
+      final gen = state.generation;
+      await state.index.compactIfNeededAsync(
+        yieldController: yieldController,
+        shouldAbort: () =>
+            _dataStore.isClosing ||
+            state.generation != gen ||
+            !identical(_pendingOverlays[state.key], state),
+      );
+    }
+  }
+
+  /// Destroy all activated pending overlays for [tableUid] (clear/drop/empty).
+  void onPendingTableCleared(TableUid tableUid) {
+    if (_activePendingTables.isEmpty &&
+        !_overlaysByTable.containsKey(tableUid)) {
+      return;
+    }
+    _activePendingTables.remove(tableUid);
+    final list = _overlaysByTable.remove(tableUid);
+    if (list == null) return;
+    for (int i = 0; i < list.length; i++) {
+      final state = list[i];
+      state.generation++;
+      state.dirtyPks.clear();
+      state.index.clear();
+      _pendingOverlays.remove(state.key);
+      if (identical(_mruOverlay, state)) {
+        _mruOverlay = null;
+      }
+    }
+  }
+
+  /// Destroy all activated pending overlays across all tables.
+  void onAllPendingCleared() {
+    if (_pendingOverlays.isEmpty && _activePendingTables.isEmpty) return;
+    for (final state in _pendingOverlays.values) {
+      state.generation++;
+      state.dirtyPks.clear();
+      state.index.clear();
+    }
+    _pendingOverlays.clear();
+    _mruOverlay = null;
+    _overlaysByTable.clear();
+    _activePendingTables.clear();
+  }
+
+  /// Diagnostic / test helper: check if an index has an active pending overlay.
+  bool hasPendingOverlayForIndex(TableUid tableUid, IndexUid indexUid) =>
+      _pendingOverlays.containsKey(_pendingKey(tableUid, indexUid));
+
+  /// Diagnostic / test helper: live vector count in the pending overlay.
+  int pendingOverlayLiveCount(TableUid tableUid, IndexUid indexUid) =>
+      _pendingOverlays[_pendingKey(tableUid, indexUid)]?.index.liveCount ?? 0;
+
+  /// Diagnostic / test helper: whether the pending overlay promoted to IVF.
+  bool isPendingOverlayIvfEnabled(TableUid tableUid, IndexUid indexUid) =>
+      _pendingOverlays[_pendingKey(tableUid, indexUid)]?.index.isIvfEnabled ??
+      false;
 
   ({List<Float32List> vectors, List<String> primaryKeys})
       _prepareInsertVectorsBatch({
@@ -693,6 +1043,7 @@ class VectorIndexManager {
       distanceMetric: vc?.distanceMetric ?? VectorDistanceMetric.cosine,
     ));
     _vectorCache.putMeta(table, indexUid, meta);
+    _knownMissingMetaKeys.remove(_pendingKey(table.tableUid, indexUid));
     return meta;
   }
 
@@ -730,6 +1081,11 @@ class VectorIndexManager {
   /// Returns the top-[topK] most similar records, sorted by similarity.
   /// When [minScore] is set, drops hits whose normalized score is below
   /// the floor (same semantics as `matchVector`).
+  ///
+  /// Visibility of unflushed pending writes follows [consistency]
+  /// (default [DataStoreConfig.defaultVectorReadConsistency]). Uncommitted
+  /// transaction writes are merged under `auto` / `strong`. When no pending/txn
+  /// overlay is used, takes the zero-overhead NGH hot path.
   Future<List<VectorSearchResult>> vectorSearch({
     required TableContext table,
     required String fieldName,
@@ -738,17 +1094,184 @@ class VectorIndexManager {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
+    bool readFromFileOnly = false,
   }) {
     if (topK <= 0) {
       return Future<List<VectorSearchResult>>.value(const []);
     }
-    final indexUid = _resolveVectorIndexUid(table, fieldName);
-    if (indexUid == null) {
+    final desc = _resolveVectorDescriptor(table, fieldName);
+    if (desc == null) {
       return Future<List<VectorSearchResult>>.value(const []);
     }
+    final indexUid = desc.indexUid;
+    final tableUid = table.tableUid;
 
-    var meta = _vectorCache.getMeta(table, indexUid);
+    final effectiveConsistency =
+        consistency ?? _dataStore.config.defaultVectorReadConsistency;
+
+    // Eventual consistency or explicit file-only read bypasses all pending
+    // overlay / transaction layers and takes the zero-overhead hot path.
+    if (readFromFileOnly || effectiveConsistency == ReadConsistency.eventual) {
+      return _vectorSearchDiskOnly(
+        table: table,
+        fieldName: fieldName,
+        indexUid: indexUid,
+        queryVector: queryVector,
+        topK: topK,
+        searchDepth: searchDepth,
+        distanceThreshold: distanceThreshold,
+        minScore: minScore,
+      );
+    }
+
+    final trees = _dataStore.writeBufferManager.bufferTrees;
+    bool usePending = trees.hasPendingWritesForUid(tableUid);
+    final String? txId = TransactionContext.getCurrentTransactionId();
+    final bool useTxn = txId != null &&
+        !TransactionContext.isApplyingCommit() &&
+        trees.hasTxnWritesForUid(txId, tableUid);
+
+    if (usePending && effectiveConsistency == ReadConsistency.auto) {
+      usePending = _shouldUsePendingOverlayForAuto(
+        table: table,
+        desc: desc,
+        trees: trees,
+      );
+    }
+
+    // Zero-overhead fast path when no pending overlay / uncommitted txn is used.
+    if (!usePending && !useTxn) {
+      return _vectorSearchDiskOnly(
+        table: table,
+        fieldName: fieldName,
+        indexUid: indexUid,
+        queryVector: queryVector,
+        topK: topK,
+        searchDepth: searchDepth,
+        distanceThreshold: distanceThreshold,
+        minScore: minScore,
+      );
+    }
+
+    return _vectorSearchWithOverlay(
+      table: table,
+      fieldName: fieldName,
+      desc: desc,
+      queryVector: queryVector,
+      topK: topK,
+      searchDepth: searchDepth,
+      distanceThreshold: distanceThreshold,
+      minScore: minScore,
+      trees: trees,
+      hasPending: usePending,
+      txId: useTxn ? txId : null,
+      // Strong joins in-flight sync for full dirty visibility; auto searches
+      // the current hydrated tree without stalling on a peer sync.
+      joinInFlightOverlaySync: effectiveConsistency == ReadConsistency.strong,
+    );
+  }
+
+  /// Pure synchronous O(1) gate for [ReadConsistency.auto].
+  ///
+  /// Balances two independent dimensions:
+  /// 1. Pending volume cap (catches large single-shot bulk batches immediately).
+  /// 2. Sliding-window write/build frequency & cumulative row rate (catches
+  ///    sustained server-side write streams even when flushes keep pending
+  ///    counts small), with fast quiet-period recovery once writes subside.
+  bool _shouldUsePendingOverlayForAuto({
+    required TableContext table,
+    required _VectorFieldDescriptor desc,
+    required BufferTreeStore trees,
+  }) {
+    final tableUid = table.tableUid;
+    final indexUid = desc.indexUid;
+    final indexKey = _pendingKey(tableUid, indexUid);
+    final syncBusy = _overlaySyncInFlight.containsKey(indexKey);
+    final existingOverlay = _pendingOverlays[indexKey];
+    final bool overlayNeedsRebuild = existingOverlay != null &&
+        (existingOverlay.pendingRebuildAfterSync ||
+            existingOverlay.index.needsRebuild);
+
+    // 1. Hydrated overlay is searchable without waiting. Even when another
+    // query holds an in-flight sync, serve the current tree (may miss only the
+    // still-applying dirty delta) instead of dropping all pending hits.
+    if (existingOverlay != null &&
+        existingOverlay.hydrated &&
+        !overlayNeedsRebuild) {
+      if (existingOverlay.dirtyPks.isEmpty || syncBusy) {
+        return true;
+      }
+    }
+
+    // 2. Cold / rebuild sync in flight: do not stall auto on that build.
+    if (syncBusy) {
+      return false;
+    }
+
+    final meta = _vectorCache.getMeta(table, indexUid);
+    final int dims =
+        meta != null && meta.dimensions > 0 ? meta.dimensions : desc.dimensions;
+
+    // 3. Volume strategy: guard against large pending backlogs or big dirty
+    // deltas (e.g. a single bulk insert of thousands of rows).
+    final bool isColdOrRebuild = existingOverlay == null ||
+        !existingOverlay.hydrated ||
+        overlayNeedsRebuild;
+    if (isColdOrRebuild) {
+      final pendingCount = trees.pendingRecordCountForUid(tableUid);
+      if (pendingCount > _autoMaxColdPendingForDims(dims)) {
+        if (existingOverlay != null) {
+          _removeOverlayState(existingOverlay);
+        }
+        return false;
+      }
+    } else {
+      if (existingOverlay.dirtyPks.length > _autoMaxDirtySyncForDims(dims)) {
+        _removeOverlayState(existingOverlay);
+        return false;
+      }
+    }
+
+    // 4. Frequency strategy: check O(1) sliding-window write/build activity.
+    final tracker = _writeActivityByTable[tableUid];
+    if (tracker != null) {
+      final nowSec = _currentActivitySec();
+      if (tracker.isSustainedWritePressure(
+        nowSec: nowSec,
+        quietRecoverySec: _autoQuietRecoverySec,
+        maxBuilds: _autoMaxBuildsPerWindow,
+        maxActiveSeconds: _autoMaxActiveWriteSeconds,
+        maxWriteOps: _autoMaxWriteOpsPerWindow,
+        maxWriteRows: _autoMaxWriteRowsForDims(dims),
+      )) {
+        if (existingOverlay != null) {
+          _removeOverlayState(existingOverlay);
+        }
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /// Original disk/resident-NGH-only search path (zero overlay overhead).
+  Future<List<VectorSearchResult>> _vectorSearchDiskOnly({
+    required TableContext table,
+    required String fieldName,
+    required IndexUid indexUid,
+    required VectorData queryVector,
+    required int topK,
+    int? searchDepth,
+    double? distanceThreshold,
+    double? minScore,
+  }) {
+    final indexKey = _pendingKey(table.tableUid, indexUid);
+    final meta = _vectorCache.getMeta(table, indexUid);
     if (meta == null) {
+      if (_knownMissingMetaKeys.contains(indexKey)) {
+        return Future<List<VectorSearchResult>>.value(const []);
+      }
       return _vectorSearchCold(
         table: table,
         fieldName: fieldName,
@@ -788,21 +1311,16 @@ class VectorIndexManager {
     }
 
     final queryF32 = _queryAsFloat32(queryVector, meta.dimensions);
-    // Let the engine normalize into scratch (no alloc here).
 
     Set<String>? pending;
     if (!meta.hasPkLocator) {
-      final cacheKey = _pendingKey(table.tableUid, indexUid);
-      pending = _pendingDeleteCache[cacheKey];
+      pending = _pendingDeleteCache[indexKey];
       if (pending == null) {
-        // Do not force cold forever: pending load is only needed for deletes.
-        // Empty set keeps searchHotSync; cold path can hydrate deletes later.
         pending = const <String>{};
-        _pendingDeleteCache[cacheKey] = pending;
+        _pendingDeleteCache[indexKey] = pending;
       }
     }
 
-    // Sync hot path: one Future.value after mapping (no .then microtask chain).
     final hot = _graphEngine.searchHotSync(
       table: table,
       indexUid: indexUid,
@@ -815,22 +1333,9 @@ class VectorIndexManager {
       pendingDeletePks: pending,
     );
     if (hot != null) {
-      if (hot.isEmpty) {
-        return Future<List<VectorSearchResult>>.value(const []);
-      }
-      final entries = <VectorSearchResult>[];
-      for (final r in hot) {
-        final pk = r.primaryKey;
-        if (pk == null || pk.isEmpty) continue;
-        if (minScore != null && r.score < minScore) continue;
-        entries.add(VectorSearchResult(
-          primaryKey: pk,
-          distance: r.distance,
-          score: r.score,
-          rawScore: r.rawScore,
-        ));
-      }
-      return Future<List<VectorSearchResult>>.value(entries);
+      return Future<List<VectorSearchResult>>.value(
+        _mapNghHits(hot, minScore: minScore),
+      );
     }
 
     return _vectorSearchCold(
@@ -845,6 +1350,1010 @@ class VectorIndexManager {
     );
   }
 
+  /// Combined search over Disk NGH + Pending Growing ANN + optional Txn layer.
+  ///
+  /// Stays completely synchronous (zero `await`) whenever the pending delta,
+  /// txn delta, and disk cache are all hot within [_syncOverlayWorkLimit].
+  Future<List<VectorSearchResult>> _vectorSearchWithOverlay({
+    required TableContext table,
+    required String fieldName,
+    required _VectorFieldDescriptor desc,
+    required VectorData queryVector,
+    required int topK,
+    int? searchDepth,
+    double? distanceThreshold,
+    double? minScore,
+    required BufferTreeStore trees,
+    required bool hasPending,
+    required String? txId,
+    bool joinInFlightOverlaySync = true,
+  }) {
+    final tableUid = table.tableUid;
+    final indexUid = desc.indexUid;
+    final indexKey = _pendingKey(tableUid, indexUid);
+    final bool useTxn = txId != null;
+
+    bool excludePk(String pk) {
+      if (useTxn && trees.getTxnRecord(txId, tableUid, pk) != null) {
+        return true;
+      }
+      if (hasPending && trees.getPendingRecord(tableUid, pk) != null) {
+        return true;
+      }
+      return false;
+    }
+
+    final meta = _vectorCache.getMeta(table, indexUid);
+    final bool diskKnownEmpty =
+        meta == null && _knownMissingMetaKeys.contains(indexKey);
+    final bool diskSyncReady = diskKnownEmpty ||
+        (meta != null &&
+            !meta.isBuilding &&
+            (meta.totalVectors == 0 ||
+                _graphEngine.isNavGraphCached(table, indexUid, meta: meta)));
+
+    final existingOverlay = hasPending ? _pendingOverlays[indexKey] : null;
+    final bool overlayNeedsRebuild = existingOverlay != null &&
+        (existingOverlay.pendingRebuildAfterSync ||
+            existingOverlay.index.needsRebuild);
+    final bool overlaySyncReady = !hasPending ||
+        (!_overlaySyncInFlight.containsKey(indexKey) &&
+            (existingOverlay != null && !overlayNeedsRebuild
+                ? (existingOverlay.hydrated &&
+                    existingOverlay.dirtyPks.length <= _syncOverlayWorkLimit)
+                : (trees.pendingRecordCountForUid(tableUid) <=
+                    _syncOverlayWorkLimit)));
+
+    final bool txnSyncReady = !useTxn ||
+        trees.txnRecordCountForUid(txId, tableUid) <= _syncOverlayWorkLimit;
+
+    if (diskSyncReady && overlaySyncReady && txnSyncReady) {
+      final int dims = meta != null && meta.dimensions > 0
+          ? meta.dimensions
+          : desc.dimensions;
+      final VectorDistanceMetric metric = meta?.distanceMetric ?? desc.metric;
+      final queryF32 = _queryAsFloat32(queryVector, dims);
+
+      // 1) Disk NGH hot sync (skip when disk is known empty).
+      List<VectorSearchResult> diskResults = const <VectorSearchResult>[];
+      if (meta != null && meta.totalVectors > 0) {
+        Set<String>? pendingDel;
+        if (!meta.hasPkLocator) {
+          pendingDel = _pendingDeleteCache[indexKey];
+          if (pendingDel == null) {
+            pendingDel = const <String>{};
+            _pendingDeleteCache[indexKey] = pendingDel;
+          }
+        }
+        final hot = _graphEngine.searchHotSync(
+          table: table,
+          indexUid: indexUid,
+          meta: meta,
+          query: queryF32,
+          topK: topK,
+          searchDepth: searchDepth,
+          distanceThreshold: distanceThreshold,
+          queryAlreadyNormalized: false,
+          pendingDeletePks: pendingDel,
+          excludePk: excludePk,
+        );
+        if (hot == null) {
+          // Leaf cache miss -> fall back to async path.
+          return _vectorSearchWithOverlayAsync(
+            table: table,
+            fieldName: fieldName,
+            desc: desc,
+            queryVector: queryVector,
+            topK: topK,
+            searchDepth: searchDepth,
+            distanceThreshold: distanceThreshold,
+            minScore: minScore,
+            trees: trees,
+            hasPending: hasPending,
+            txId: txId,
+            excludePk: excludePk,
+          );
+        }
+        diskResults = _mapNghHits(hot, minScore: minScore);
+      }
+
+      // 2) Transaction uncommitted layer (highest precedence).
+      Set<String>? txnShadowedPks;
+      List<VectorSearchResult> txnResults = const <VectorSearchResult>[];
+      if (useTxn) {
+        final scanned = _scanTxnOverlaySync(
+          trees: trees,
+          txId: txId,
+          tableUid: tableUid,
+          fieldName: fieldName,
+          dimensions: dims,
+          metric: metric,
+          queryF32: queryF32,
+          topK: topK,
+          distanceThreshold: distanceThreshold,
+          minScore: minScore,
+        );
+        txnShadowedPks = scanned.shadowedPks;
+        txnResults = scanned.results;
+      }
+
+      // 3) Pending Growing ANN overlay (middle precedence).
+      List<VectorSearchResult> pendingResults = const <VectorSearchResult>[];
+      if (hasPending) {
+        final state = _getOrCreateOverlayState(
+          tableUid: tableUid,
+          indexUid: indexUid,
+          fieldName: fieldName,
+          dimensions: dims,
+          metric: metric,
+        );
+        _syncOverlaySync(state, trees);
+        _touchOverlay(state);
+        pendingResults = state.index.searchSync(
+          query: queryF32,
+          topK: topK,
+          searchDepth: searchDepth,
+          distanceThreshold: distanceThreshold,
+          minScore: minScore,
+          excludedPks: txnShadowedPks,
+        );
+        _reconcileOverlayAfterSearch(state);
+      }
+
+      final mergedDiskPending = _mergeVectorSearchResults(
+        diskResults,
+        pendingResults,
+        topK,
+      );
+      final finalResults = useTxn
+          ? _mergeVectorSearchResults(
+              mergedDiskPending,
+              txnResults,
+              topK,
+            )
+          : mergedDiskPending;
+      return Future<List<VectorSearchResult>>.value(finalResults);
+    }
+
+    return _vectorSearchWithOverlayAsync(
+      table: table,
+      fieldName: fieldName,
+      desc: desc,
+      queryVector: queryVector,
+      topK: topK,
+      searchDepth: searchDepth,
+      distanceThreshold: distanceThreshold,
+      minScore: minScore,
+      trees: trees,
+      hasPending: hasPending,
+      txId: txId,
+      excludePk: excludePk,
+      joinInFlightOverlaySync: joinInFlightOverlaySync,
+    );
+  }
+
+  Future<List<VectorSearchResult>> _vectorSearchWithOverlayAsync({
+    required TableContext table,
+    required String fieldName,
+    required _VectorFieldDescriptor desc,
+    required VectorData queryVector,
+    required int topK,
+    int? searchDepth,
+    double? distanceThreshold,
+    double? minScore,
+    required BufferTreeStore trees,
+    required bool hasPending,
+    required String? txId,
+    required bool Function(String pk) excludePk,
+    bool joinInFlightOverlaySync = true,
+  }) async {
+    final tableUid = table.tableUid;
+    final indexUid = desc.indexUid;
+    final indexKey = _pendingKey(tableUid, indexUid);
+    final bool useTxn = txId != null;
+
+    var meta = _vectorCache.getMeta(table, indexUid);
+    final int dims =
+        meta != null && meta.dimensions > 0 ? meta.dimensions : desc.dimensions;
+    final VectorDistanceMetric metric = meta?.distanceMetric ?? desc.metric;
+    final queryF32 = _queryAsFloat32(queryVector, dims);
+
+    // 1) Transaction uncommitted layer (highest precedence).
+    Set<String>? txnShadowedPks;
+    List<VectorSearchResult> txnResults = const <VectorSearchResult>[];
+    if (useTxn && trees.hasTxnWritesForUid(txId, tableUid)) {
+      final txnCount = trees.txnRecordCountForUid(txId, tableUid);
+      final scanned = txnCount <= _syncOverlayWorkLimit
+          ? _scanTxnOverlaySync(
+              trees: trees,
+              txId: txId,
+              tableUid: tableUid,
+              fieldName: fieldName,
+              dimensions: dims,
+              metric: metric,
+              queryF32: queryF32,
+              topK: topK,
+              distanceThreshold: distanceThreshold,
+              minScore: minScore,
+            )
+          : await _scanTxnOverlayAsync(
+              trees: trees,
+              txId: txId,
+              tableUid: tableUid,
+              fieldName: fieldName,
+              dimensions: dims,
+              metric: metric,
+              queryF32: queryF32,
+              topK: topK,
+              distanceThreshold: distanceThreshold,
+              minScore: minScore,
+            );
+      txnShadowedPks = scanned.shadowedPks;
+      txnResults = scanned.results;
+    }
+
+    // 2) Pending Growing ANN overlay BEFORE disk lookup so a concurrent flush
+    // eviction between awaits can never drop a record (worst case it appears in
+    // both and deduplicate=true keeps the higher-precedence Pending hit).
+    List<VectorSearchResult> pendingResults = const <VectorSearchResult>[];
+    if (hasPending && trees.hasPendingWritesForUid(tableUid)) {
+      var state = _getOrCreateOverlayState(
+        tableUid: tableUid,
+        indexUid: indexUid,
+        fieldName: fieldName,
+        dimensions: dims,
+        metric: metric,
+      );
+      final syncBusy = _overlaySyncInFlight.containsKey(indexKey);
+      if (state.hydrated &&
+          !state.pendingRebuildAfterSync &&
+          !state.index.needsRebuild &&
+          state.dirtyPks.length <= _syncOverlayWorkLimit &&
+          !syncBusy) {
+        _syncOverlaySync(state, trees);
+      } else if (!joinInFlightOverlaySync &&
+          syncBusy &&
+          state.hydrated &&
+          !state.pendingRebuildAfterSync &&
+          !state.index.needsRebuild) {
+        // Auto: search the current hydrated tree without joining peer sync.
+      } else {
+        await _syncOverlayAsync(state, trees);
+        // Peer eviction may have cleared this state after the await; recreate
+        // once so strong (and any join path) does not search a detached empty
+        // index.
+        if (!identical(_pendingOverlays[indexKey], state)) {
+          state = _getOrCreateOverlayState(
+            tableUid: tableUid,
+            indexUid: indexUid,
+            fieldName: fieldName,
+            dimensions: dims,
+            metric: metric,
+          );
+          await _syncOverlayAsync(state, trees);
+        }
+      }
+      _touchOverlay(state);
+      pendingResults = state.index.searchSync(
+        query: queryF32,
+        topK: topK,
+        searchDepth: searchDepth,
+        distanceThreshold: distanceThreshold,
+        minScore: minScore,
+        excludedPks: txnShadowedPks,
+      );
+      _reconcileOverlayAfterSearch(state);
+    }
+
+    // 3) Disk NGH / legacy search (if disk index exists).
+    meta = _vectorCache.getMeta(table, indexUid);
+    List<VectorSearchResult> diskResults;
+    if (meta == null && _knownMissingMetaKeys.contains(indexKey)) {
+      diskResults = const <VectorSearchResult>[];
+    } else {
+      diskResults = await _vectorSearchCold(
+        table: table,
+        fieldName: fieldName,
+        indexUid: indexUid,
+        queryVector: queryVector,
+        topK: topK,
+        searchDepth: searchDepth,
+        distanceThreshold: distanceThreshold,
+        minScore: minScore,
+        excludePk: excludePk,
+      );
+    }
+
+    final mergedDiskPending = _mergeVectorSearchResults(
+      diskResults,
+      pendingResults,
+      topK,
+    );
+    return useTxn
+        ? _mergeVectorSearchResults(
+            mergedDiskPending,
+            txnResults,
+            topK,
+          )
+        : mergedDiskPending;
+  }
+
+  _PendingOverlayState _getOrCreateOverlayState({
+    required TableUid tableUid,
+    required IndexUid indexUid,
+    required String fieldName,
+    required int dimensions,
+    required VectorDistanceMetric metric,
+  }) {
+    final key = _pendingKey(tableUid, indexUid);
+    final existing = _pendingOverlays[key];
+    if (existing != null &&
+        existing.index.dimensions == dimensions &&
+        existing.index.metric == metric &&
+        existing.fieldName == fieldName) {
+      return existing;
+    }
+    if (existing != null) {
+      _removeOverlayState(existing);
+    }
+    final state = _PendingOverlayState(
+      key: key,
+      tableUid: tableUid,
+      indexUid: indexUid,
+      fieldName: fieldName,
+      index: NghPendingOverlayIndex(
+        dimensions: dimensions,
+        metric: metric,
+      ),
+    );
+    _pendingOverlays[key] = state;
+    _mruOverlay = state;
+    _overlaysByTable
+        .putIfAbsent(tableUid, () => <_PendingOverlayState>[])
+        .add(state);
+    _activePendingTables.add(tableUid);
+    return state;
+  }
+
+  /// O(1) LRU promotion in [_pendingOverlays] (no-op when already MRU).
+  @pragma('vm:prefer-inline')
+  void _touchOverlay(_PendingOverlayState state) {
+    state.lastAccessMs = DateTime.now().millisecondsSinceEpoch;
+    if (identical(_mruOverlay, state)) return;
+    if (!identical(_pendingOverlays[state.key], state)) return;
+    if (_pendingOverlays.length > 1) {
+      _pendingOverlays.remove(state.key);
+      _pendingOverlays[state.key] = state;
+    }
+    _mruOverlay = state;
+  }
+
+  void _removeOverlayState(_PendingOverlayState state) {
+    state.generation++;
+    state.hydrated = false;
+    state.pendingRebuildAfterSync = false;
+    state.dirtyPks.clear();
+    state.index.clear();
+    _pendingOverlays.remove(state.key);
+    if (identical(_mruOverlay, state)) {
+      _mruOverlay = null;
+    }
+    final list = _overlaysByTable[state.tableUid];
+    if (list != null) {
+      list.remove(state);
+      if (list.isEmpty) {
+        _overlaysByTable.remove(state.tableUid);
+        _activePendingTables.remove(state.tableUid);
+      }
+    }
+  }
+
+  void _syncOverlaySync(_PendingOverlayState state, BufferTreeStore trees) {
+    final dims = state.index.dimensions;
+    final fieldName = state.fieldName;
+    if (state.pendingRebuildAfterSync || state.index.needsRebuild) {
+      state.index.clear();
+      state.hydrated = false;
+      state.pendingRebuildAfterSync = false;
+      state.dirtyPks.clear();
+    }
+    if (!state.hydrated) {
+      _recordOverlayBuildActivity(state.tableUid);
+      state.dirtyPks.clear();
+      final pks = <String>[];
+      final vecs = <Float32List>[];
+      trees.forEachPendingRecordFastSync(state.tableUid, (pk, entry) {
+        if (entry.operation == BufferOperationType.delete) {
+          state.index.removePk(pk);
+          return true;
+        }
+        final rawVec = entry.data[fieldName];
+        if (rawVec == null) {
+          state.index.removePk(pk);
+          return true;
+        }
+        final f32 = _extractRawVectorAsFloat32(rawVec, dims);
+        if (f32 == null) {
+          state.index.removePk(pk);
+          return true;
+        }
+        pks.add(pk);
+        vecs.add(f32);
+        return true;
+      });
+      if (pks.isNotEmpty) {
+        state.index.upsertBatch(pks, vecs);
+      }
+      state.hydrated = true;
+      return;
+    }
+    if (state.dirtyPks.isEmpty) return;
+    _recordOverlayBuildActivity(state.tableUid);
+    final dirty = state.dirtyPks.toList(growable: false);
+    state.dirtyPks.clear();
+    final pks = <String>[];
+    final vecs = <Float32List>[];
+    for (int i = 0; i < dirty.length; i++) {
+      final pk = dirty[i];
+      final entry = trees.getPendingRecord(state.tableUid, pk);
+      if (entry == null || entry.operation == BufferOperationType.delete) {
+        state.index.removePk(pk);
+        continue;
+      }
+      final rawVec = entry.data[fieldName];
+      if (rawVec == null) {
+        state.index.removePk(pk);
+        continue;
+      }
+      final f32 = _extractRawVectorAsFloat32(rawVec, dims);
+      if (f32 == null) {
+        state.index.removePk(pk);
+        continue;
+      }
+      pks.add(pk);
+      vecs.add(f32);
+    }
+    if (pks.isNotEmpty) {
+      state.index.upsertBatch(pks, vecs);
+    }
+    state.index.compactIfNeeded(maxLeaves: 64);
+    if (state.index.needsRebuild &&
+        trees.pendingRecordCountForUid(state.tableUid) <=
+            _syncOverlayWorkLimit) {
+      // Rebuild small fragmented trees in-place synchronously (<1ms) so
+      // memory mode or continuous small-batch churn never inflates nodeIds/pages.
+      state.index.clear();
+      state.hydrated = false;
+      state.pendingRebuildAfterSync = false;
+      _syncOverlaySync(state, trees);
+    }
+  }
+
+  /// Release fragmented or overflow-flagged overlays right after a search
+  /// finishes so the current query returns complete hits while preventing
+  /// unbounded nodeId/page retention in memory mode or ReadView-blocked runs.
+  @pragma('vm:prefer-inline')
+  void _reconcileOverlayAfterSearch(_PendingOverlayState state) {
+    if (!identical(_pendingOverlays[state.key], state)) return;
+    if ((state.pendingRebuildAfterSync || state.index.needsRebuild) &&
+        !_overlaySyncInFlight.containsKey(state.key)) {
+      _removeOverlayState(state);
+    }
+  }
+
+  Future<void> _syncOverlayAsync(
+    _PendingOverlayState state,
+    BufferTreeStore trees,
+  ) async {
+    final existing = _overlaySyncInFlight[state.key];
+    if (existing != null) {
+      await existing;
+      // State may have been evicted after the in-flight future completed.
+      if (!identical(_pendingOverlays[state.key], state)) return;
+      if (state.hydrated &&
+          state.dirtyPks.isEmpty &&
+          !state.pendingRebuildAfterSync &&
+          !state.index.needsRebuild) {
+        return;
+      }
+    }
+
+    // Allow at most 1 bounded retry when a concurrent write storm aborts an
+    // in-flight sync via generation++, preventing stale hits without livelock.
+    for (int attempt = 0; attempt < 2; attempt++) {
+      if (!identical(_pendingOverlays[state.key], state)) return;
+      final future = _doSyncOverlayAsync(state, trees);
+      _overlaySyncInFlight[state.key] = future;
+      try {
+        await future;
+      } finally {
+        if (identical(_overlaySyncInFlight[state.key], future)) {
+          _overlaySyncInFlight.remove(state.key);
+        }
+      }
+      if (!state.pendingRebuildAfterSync) return;
+    }
+  }
+
+  /// Synchronously re-verify a buffered chunk against live [BufferTreeStore]
+  /// right before [NghPendingOverlayIndex.upsertBatch] (zero await gap),
+  /// preventing ghost resurrection of records evicted during prior yields.
+  void _commitVerifiedChunkToOverlay(
+    _PendingOverlayState state,
+    BufferTreeStore trees,
+    List<String> chunkPks,
+    List<Float32List> chunkVecs,
+    List<BufferEntry> chunkEntries,
+  ) {
+    if (chunkPks.isEmpty) return;
+    final tableUid = state.tableUid;
+    final verifiedPks = <String>[];
+    final verifiedVecs = <Float32List>[];
+    for (int i = 0; i < chunkPks.length; i++) {
+      final pk = chunkPks[i];
+      final live = trees.getPendingRecord(tableUid, pk);
+      if (live == null) {
+        // Evicted while this chunk was yielding -> never resurrect.
+        state.index.removePk(pk);
+        continue;
+      }
+      if (!identical(live, chunkEntries[i])) {
+        // Concurrently mutated -> defer to dirtyPks reconciliation.
+        state.dirtyPks.add(pk);
+        continue;
+      }
+      verifiedPks.add(pk);
+      verifiedVecs.add(chunkVecs[i]);
+    }
+    if (verifiedPks.isNotEmpty) {
+      state.index.upsertBatch(verifiedPks, verifiedVecs);
+    }
+  }
+
+  Future<void> _doSyncOverlayAsync(
+    _PendingOverlayState state,
+    BufferTreeStore trees,
+  ) async {
+    if (state.pendingRebuildAfterSync || state.index.needsRebuild) {
+      state.index.clear();
+      state.hydrated = false;
+      state.pendingRebuildAfterSync = false;
+      state.dirtyPks.clear();
+    }
+    final gen = state.generation;
+    final tableUid = state.tableUid;
+    final dims = state.index.dimensions;
+    final fieldName = state.fieldName;
+    // Keep per-chunk synchronous upsertBatch within an 8ms UI frame budget
+    // even for 100k+ batches of high-dimensional vectors.
+    final int chunkSize = dims <= 128 ? 512 : (dims <= 512 ? 256 : 128);
+
+    // Count at most one build event per sync invocation (avoid dirty-loop
+    // inflation poisoning ReadConsistency.auto frequency gates).
+    final bool recordBuild = !state.hydrated || state.dirtyPks.isNotEmpty;
+    if (recordBuild) {
+      _recordOverlayBuildActivity(tableUid);
+    }
+
+    if (!state.hydrated) {
+      // Activated before snapshotting: any concurrent writes during async yields
+      // land in [state.dirtyPks] and are reconciled right after hydration.
+      final snapKeys = trees.snapshotPendingKeysForUid(tableUid);
+      final yc = YieldController(
+        'VectorIndexManager.hydratePendingOverlay',
+        checkInterval: 128,
+        budgetMs: 8,
+      );
+      final chunkPks = <String>[];
+      final chunkVecs = <Float32List>[];
+      final chunkEntries = <BufferEntry>[];
+      for (int i = 0; i < snapKeys.length; i++) {
+        final y = yc.maybeYield();
+        if (y != null) await y;
+        if (state.generation != gen) return;
+
+        final pk = snapKeys[i];
+        final entry = trees.getPendingRecord(tableUid, pk);
+        if (entry == null || entry.operation == BufferOperationType.delete) {
+          state.index.removePk(pk);
+          continue;
+        }
+        final rawVec = entry.data[fieldName];
+        if (rawVec == null) {
+          state.index.removePk(pk);
+          continue;
+        }
+        final f32 = _extractRawVectorAsFloat32(rawVec, dims);
+        if (f32 == null) {
+          state.index.removePk(pk);
+          continue;
+        }
+        chunkPks.add(pk);
+        chunkVecs.add(f32);
+        chunkEntries.add(entry);
+        if (chunkPks.length >= chunkSize) {
+          _commitVerifiedChunkToOverlay(
+            state,
+            trees,
+            chunkPks,
+            chunkVecs,
+            chunkEntries,
+          );
+          chunkPks.clear();
+          chunkVecs.clear();
+          chunkEntries.clear();
+          final yAfter = yc.maybeYield();
+          if (yAfter != null) await yAfter;
+          if (state.generation != gen) return;
+        }
+      }
+      if (chunkPks.isNotEmpty && state.generation == gen) {
+        _commitVerifiedChunkToOverlay(
+          state,
+          trees,
+          chunkPks,
+          chunkVecs,
+          chunkEntries,
+        );
+      }
+      if (state.generation != gen) return;
+      state.hydrated = true;
+    }
+
+    final yc = YieldController(
+      'VectorIndexManager.syncPendingOverlayDelta',
+      checkInterval: 128,
+      budgetMs: 8,
+    );
+    final chunkPks = <String>[];
+    final chunkVecs = <Float32List>[];
+    final chunkEntries = <BufferEntry>[];
+    while (state.dirtyPks.isNotEmpty && state.generation == gen) {
+      final batch = state.dirtyPks.toList(growable: false);
+      state.dirtyPks.clear();
+      chunkPks.clear();
+      chunkVecs.clear();
+      chunkEntries.clear();
+      for (int i = 0; i < batch.length; i++) {
+        final y = yc.maybeYield();
+        if (y != null) await y;
+        if (state.generation != gen) return;
+        final pk = batch[i];
+        final entry = trees.getPendingRecord(tableUid, pk);
+        if (entry == null || entry.operation == BufferOperationType.delete) {
+          state.index.removePk(pk);
+          continue;
+        }
+        final rawVec = entry.data[fieldName];
+        if (rawVec == null) {
+          state.index.removePk(pk);
+          continue;
+        }
+        final f32 = _extractRawVectorAsFloat32(rawVec, dims);
+        if (f32 == null) {
+          state.index.removePk(pk);
+          continue;
+        }
+        chunkPks.add(pk);
+        chunkVecs.add(f32);
+        chunkEntries.add(entry);
+        if (chunkPks.length >= chunkSize) {
+          _commitVerifiedChunkToOverlay(
+            state,
+            trees,
+            chunkPks,
+            chunkVecs,
+            chunkEntries,
+          );
+          chunkPks.clear();
+          chunkVecs.clear();
+          chunkEntries.clear();
+          final yAfter = yc.maybeYield();
+          if (yAfter != null) await yAfter;
+          if (state.generation != gen) return;
+        }
+      }
+      if (chunkPks.isNotEmpty && state.generation == gen) {
+        _commitVerifiedChunkToOverlay(
+          state,
+          trees,
+          chunkPks,
+          chunkVecs,
+          chunkEntries,
+        );
+      }
+    }
+    if (state.generation == gen) {
+      await state.index.compactIfNeededAsync(
+        yieldController: yc,
+        shouldAbort: () => state.generation != gen || _dataStore.isClosing,
+      );
+    }
+  }
+
+  ({Set<String> shadowedPks, List<VectorSearchResult> results})
+      _scanTxnOverlaySync({
+    required BufferTreeStore trees,
+    required String txId,
+    required TableUid tableUid,
+    required String fieldName,
+    required int dimensions,
+    required VectorDistanceMetric metric,
+    required Float32List queryF32,
+    required int topK,
+    double? distanceThreshold,
+    double? minScore,
+  }) {
+    final shadowed = <String>{};
+    final candidates = <VectorSearchResult>[];
+    final qSqNorm = _computeFloat32SquaredNorm(queryF32, dimensions);
+
+    trees.forEachTxnRecordFastSync(txId, tableUid, (pk, entry) {
+      shadowed.add(pk);
+      if (entry.operation == BufferOperationType.delete) return true;
+      final hit = _scoreRawVectorCandidate(
+        pk: pk,
+        rawVec: entry.data[fieldName],
+        queryF32: queryF32,
+        querySqNorm: qSqNorm,
+        dimensions: dimensions,
+        metric: metric,
+        distanceThreshold: distanceThreshold,
+        minScore: minScore,
+      );
+      if (hit != null) candidates.add(hit);
+      return true;
+    });
+
+    return (
+      shadowedPks: shadowed,
+      results: _sortAndCapResults(candidates, topK),
+    );
+  }
+
+  Future<({Set<String> shadowedPks, List<VectorSearchResult> results})>
+      _scanTxnOverlayAsync({
+    required BufferTreeStore trees,
+    required String txId,
+    required TableUid tableUid,
+    required String fieldName,
+    required int dimensions,
+    required VectorDistanceMetric metric,
+    required Float32List queryF32,
+    required int topK,
+    double? distanceThreshold,
+    double? minScore,
+  }) async {
+    final snap = trees.snapshotTxnRecordsForUid(txId, tableUid);
+    final shadowed = <String>{};
+    final candidates = <VectorSearchResult>[];
+    final qSqNorm = _computeFloat32SquaredNorm(queryF32, dimensions);
+    final yc = YieldController(
+      'VectorIndexManager.scanTxnOverlay',
+      checkInterval: 128,
+      budgetMs: 8,
+    );
+
+    for (int i = 0; i < snap.length; i++) {
+      final y = yc.maybeYield();
+      if (y != null) await y;
+      final item = snap[i];
+      shadowed.add(item.key);
+      if (item.value.operation == BufferOperationType.delete) continue;
+      final hit = _scoreRawVectorCandidate(
+        pk: item.key,
+        rawVec: item.value.data[fieldName],
+        queryF32: queryF32,
+        querySqNorm: qSqNorm,
+        dimensions: dimensions,
+        metric: metric,
+        distanceThreshold: distanceThreshold,
+        minScore: minScore,
+      );
+      if (hit != null) candidates.add(hit);
+    }
+
+    return (
+      shadowedPks: shadowed,
+      results: _sortAndCapResults(candidates, topK),
+    );
+  }
+
+  VectorSearchResult? _scoreRawVectorCandidate({
+    required String pk,
+    required dynamic rawVec,
+    required Float32List queryF32,
+    required double querySqNorm,
+    required int dimensions,
+    required VectorDistanceMetric metric,
+    double? distanceThreshold,
+    double? minScore,
+  }) {
+    if (rawVec == null || dimensions <= 0) return null;
+
+    double dot = 0.0;
+    double candSqNorm = 0.0;
+
+    if (rawVec is VectorData) {
+      final vals = rawVec.values;
+      final n = min(dimensions, vals.length);
+      var d = 0;
+      final unroll = n - 3;
+      double d0 = 0.0, d1 = 0.0, n0 = 0.0, n1 = 0.0;
+      while (d < unroll) {
+        final v0 = vals[d];
+        final v1 = vals[d + 1];
+        final v2 = vals[d + 2];
+        final v3 = vals[d + 3];
+        d0 += queryF32[d] * v0 + queryF32[d + 2] * v2;
+        d1 += queryF32[d + 1] * v1 + queryF32[d + 3] * v3;
+        n0 += v0 * v0 + v2 * v2;
+        n1 += v1 * v1 + v3 * v3;
+        d += 4;
+      }
+      while (d < n) {
+        final v = vals[d];
+        d0 += queryF32[d] * v;
+        n0 += v * v;
+        d++;
+      }
+      dot = d0 + d1;
+      candSqNorm = n0 + n1;
+    } else if (rawVec is Float32List) {
+      final n = min(dimensions, rawVec.length);
+      for (int d = 0; d < n; d++) {
+        final v = rawVec[d];
+        dot += queryF32[d] * v;
+        candSqNorm += v * v;
+      }
+    } else if (rawVec is List) {
+      final n = min(dimensions, rawVec.length);
+      for (int d = 0; d < n; d++) {
+        final e = rawVec[d];
+        if (e is num) {
+          final v = e.toDouble();
+          dot += queryF32[d] * v;
+          candSqNorm += v * v;
+        }
+      }
+    } else {
+      return null;
+    }
+
+    final scored = VectorScoreCalibrator.evaluate(
+      metric: metric,
+      innerProduct: dot,
+      querySquaredNorm: querySqNorm,
+      candidateSquaredNorm: candSqNorm,
+    );
+
+    if (distanceThreshold != null && scored.distance > distanceThreshold) {
+      return null;
+    }
+    if (minScore != null && scored.score < minScore) {
+      return null;
+    }
+    return VectorSearchResult(
+      primaryKey: pk,
+      distance: scored.distance,
+      score: scored.score,
+      rawScore: scored.rawScore,
+    );
+  }
+
+  static double _computeFloat32SquaredNorm(Float32List vec, int dimensions) {
+    final n = min(dimensions, vec.length);
+    var sq = 0.0;
+    for (int d = 0; d < n; d++) {
+      final v = vec[d];
+      sq += v * v;
+    }
+    return sq;
+  }
+
+  static int _compareVectorResults(VectorSearchResult a, VectorSearchResult b) {
+    final d = a.distance.compareTo(b.distance);
+    if (d != 0) return d;
+    final s = b.score.compareTo(a.score);
+    if (s != 0) return s;
+    return a.primaryKey.compareTo(b.primaryKey);
+  }
+
+  static List<VectorSearchResult> _sortAndCapResults(
+    List<VectorSearchResult> list,
+    int topK,
+  ) {
+    if (list.isEmpty) return const <VectorSearchResult>[];
+    if (list.length > 1) {
+      list.sort(_compareVectorResults);
+    }
+    if (list.length > topK) {
+      return list.sublist(0, topK);
+    }
+    return list;
+  }
+
+  static List<VectorSearchResult> _mergeVectorSearchResults(
+    List<VectorSearchResult> a,
+    List<VectorSearchResult> b,
+    int topK,
+  ) {
+    if (a.isEmpty) {
+      return b.length <= topK ? b : b.sublist(0, topK);
+    }
+    if (b.isEmpty) {
+      return a.length <= topK ? a : a.sublist(0, topK);
+    }
+    // Higher-precedence channel [b] overrides any overlapping PK from [a]
+    // as defense-in-depth on both sync and async paths.
+    final bPks = <String>{
+      for (int j = 0; j < b.length; j++) b[j].primaryKey,
+    };
+    final out = <VectorSearchResult>[];
+    var i = 0;
+    var j = 0;
+    final aLen = a.length;
+    final bLen = b.length;
+    while (out.length < topK && (i < aLen || j < bLen)) {
+      while (i < aLen && bPks.contains(a[i].primaryKey)) {
+        i++;
+      }
+      if (j >= bLen) {
+        if (i < aLen) out.add(a[i++]);
+      } else if (i >= aLen) {
+        out.add(b[j++]);
+      } else if (_compareVectorResults(a[i], b[j]) <= 0) {
+        out.add(a[i++]);
+      } else {
+        out.add(b[j++]);
+      }
+    }
+    return out;
+  }
+
+  static List<VectorSearchResult> _mapNghHits(
+    List<NghSearchResult> hits, {
+    double? minScore,
+  }) {
+    if (hits.isEmpty) return const <VectorSearchResult>[];
+    final entries = <VectorSearchResult>[];
+    for (int i = 0; i < hits.length; i++) {
+      final r = hits[i];
+      final pk = r.primaryKey;
+      if (pk == null || pk.isEmpty) continue;
+      if (minScore != null && r.score < minScore) continue;
+      entries.add(VectorSearchResult(
+        primaryKey: pk,
+        distance: r.distance,
+        score: r.score,
+        rawScore: r.rawScore,
+      ));
+    }
+    return entries;
+  }
+
+  Float32List? _extractRawVectorAsFloat32(dynamic rawVec, int dimensions) {
+    if (rawVec is VectorData) {
+      return _toFloat32(rawVec.values, dimensions);
+    }
+    if (rawVec is Float32List) {
+      return rawVec.length == dimensions
+          ? rawVec
+          : _toFloat32(rawVec, dimensions);
+    }
+    if (rawVec is List) {
+      return _toFloat32(rawVec, dimensions);
+    }
+    if (rawVec is Uint8List) {
+      try {
+        return _toFloat32(VectorData.fromBytes(rawVec).values, dimensions);
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   Future<List<VectorSearchResult>> _vectorSearchCold({
     required TableContext table,
     required String fieldName,
@@ -854,6 +2363,7 @@ class VectorIndexManager {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    bool Function(String pk)? excludePk,
   }) async {
     var meta = _vectorCache.getMeta(table, indexUid);
     meta ??= await _loadMeta(table, indexUid);
@@ -866,6 +2376,7 @@ class VectorIndexManager {
         searchDepth: searchDepth,
         distanceThreshold: distanceThreshold,
         minScore: minScore,
+        excludePk: excludePk,
       );
     }
     if (meta.totalVectors == 0) {
@@ -889,24 +2400,9 @@ class VectorIndexManager {
       distanceThreshold: distanceThreshold,
       queryAlreadyNormalized: false,
       pendingDeletePks: pending,
+      excludePk: excludePk,
     );
-    if (results.isEmpty) {
-      return const [];
-    }
-
-    final entries = <VectorSearchResult>[];
-    for (final r in results) {
-      final pk = r.primaryKey;
-      if (pk == null || pk.isEmpty) continue;
-      if (minScore != null && r.score < minScore) continue;
-      entries.add(VectorSearchResult(
-        primaryKey: pk,
-        distance: r.distance,
-        score: r.score,
-        rawScore: r.rawScore,
-      ));
-    }
-    return entries;
+    return _mapNghHits(results, minScore: minScore);
   }
 
   Future<List<VectorSearchResult>> _vectorSearchLegacy({
@@ -917,6 +2413,7 @@ class VectorIndexManager {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    bool Function(String pk)? excludePk,
   }) async {
     if (!await _legacyIo.hasOldIndex(table, indexUid)) {
       return const [];
@@ -940,6 +2437,7 @@ class VectorIndexManager {
     for (final r in results) {
       final pk = r.primaryKey;
       if (pk == null || pk.isEmpty) continue;
+      if (excludePk != null && excludePk(pk)) continue;
       if (minScore != null && r.score < minScore) continue;
       entries.add(VectorSearchResult(
         primaryKey: pk,
@@ -1313,10 +2811,15 @@ class VectorIndexManager {
 
   Future<NghIndexMeta?> _doLoadMeta(
       TableContext table, IndexUid indexUid) async {
+    final key = _pendingKey(table.tableUid, indexUid);
     try {
       final diskLoad = await _readNghMetaFromDisk(table, indexUid);
-      if (diskLoad == null) return null;
+      if (diskLoad == null) {
+        _knownMissingMetaKeys.add(key);
+        return null;
+      }
 
+      _knownMissingMetaKeys.remove(key);
       final reconciled = _reconcileLoadedNghMeta(diskLoad, indexUid);
       // Recovery replay holds partition file locks / torn page0; a side-effect
       // persist here can nest page-redo writes into the same startup path.
@@ -1363,6 +2866,7 @@ class VectorIndexManager {
         batchContext: batchContext,
         flush: false,
       );
+      _knownMissingMetaKeys.remove(_pendingKey(table.tableUid, indexUid));
       return true;
     } catch (e) {
       Logger.error('Failed to persist NGH meta', rawError: e);
@@ -1714,6 +3218,46 @@ class VectorIndexManager {
   // Cache Management
   // =====================================================================
 
+  int _pendingOverlayCacheBytes() {
+    if (_pendingOverlays.isEmpty) return 0;
+    var total = 0;
+    for (final state in _pendingOverlays.values) {
+      total += state.index.estimatedBytes + state.dirtyPks.length * 64;
+    }
+    return total;
+  }
+
+  /// Evict derived pending overlays only (safe in [PersistenceMode.memory],
+  /// since overlays are always rebuildable from [BufferTreeStore]).
+  void evictPendingOverlaysUnderPressure({bool force = false}) {
+    if (_pendingOverlays.isEmpty) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final toDrop = <_PendingOverlayState>[];
+    for (final state in _pendingOverlays.values) {
+      if (_overlaySyncInFlight.containsKey(state.key)) continue;
+      if (force ||
+          !state.hydrated ||
+          state.index.needsRebuild ||
+          nowMs - state.lastAccessMs >= _idleOverlayEvictMs) {
+        toDrop.add(state);
+      }
+    }
+    if (toDrop.isEmpty) {
+      // _pendingOverlays is a LinkedHashMap in LRU order (oldest at head);
+      // evict the first non-busy overlay in O(1) without scanning or sorting.
+      for (final state in _pendingOverlays.values) {
+        if (!_overlaySyncInFlight.containsKey(state.key)) {
+          _removeOverlayState(state);
+          return;
+        }
+      }
+      return;
+    }
+    for (int i = 0; i < toDrop.length; i++) {
+      _removeOverlayState(toDrop[i]);
+    }
+  }
+
   /// Total estimated cache size (bytes).
   int getCurrentCacheSize() {
     return _vectorCache.estimatedSizeBytes +
@@ -1721,14 +3265,16 @@ class VectorIndexManager {
         _graphEngine.btreeLeafCacheBytes +
         _graphEngine.navInternalCacheBytes +
         _graphEngine.navGraphCacheBytes +
-        _legacySearch.clusterCacheBytes;
+        _legacySearch.clusterCacheBytes +
+        _pendingOverlayCacheBytes();
   }
 
   /// Tiered eviction under memory pressure.
   ///
   /// Warning / headroom: reclaim leaf payload (+ pkmap) only — navigation
   /// stays under TreeCache capacity ceilings. CRITICAL / [force]: also trim
-  /// nav I/O fill and Mid/leaf-nav working set. Meta is never LRU-trimmed
+  /// nav I/O fill, Mid/leaf-nav working set, and idle derived pending overlays
+  /// (rebuildable from BufferTreeStore on next query). Meta is never LRU-trimmed
   /// here (tiny, always needed).
   Future<void> evictCache({
     double ratio = 0.3,
@@ -1750,13 +3296,60 @@ class VectorIndexManager {
     _legacySearch.evictClusterCache(ratio: ratio);
     if (!await stillNeed()) return;
 
+    // T1.5 — derived pending overlays (rebuildable from BufferTreeStore):
+    // drop idle / unhydrated / fragmented overlays first, then LRU-trim active
+    // overlays if memory pressure remains above the safe ceiling.
+    if (_pendingOverlays.isNotEmpty) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final toDropIdle = <_PendingOverlayState>[];
+      for (final state in _pendingOverlays.values) {
+        if (!_overlaySyncInFlight.containsKey(state.key) &&
+            (nowMs - state.lastAccessMs >= _idleOverlayEvictMs ||
+                !state.hydrated ||
+                state.index.needsRebuild)) {
+          toDropIdle.add(state);
+        }
+      }
+      for (int i = 0; i < toDropIdle.length; i++) {
+        _removeOverlayState(toDropIdle[i]);
+      }
+      if (!await stillNeed()) return;
+
+      if (_pendingOverlays.isNotEmpty) {
+        // _pendingOverlays is maintained in LinkedHashMap LRU order (oldest
+        // first), so we evict from the head directly with zero sorting.
+        final dropTarget = max(1, (_pendingOverlays.length * ratio).ceil());
+        final toDropActive = <_PendingOverlayState>[];
+        for (final state in _pendingOverlays.values) {
+          if (_overlaySyncInFlight.containsKey(state.key)) continue;
+          toDropActive.add(state);
+          if (toDropActive.length >= dropTarget) break;
+        }
+        for (int i = 0; i < toDropActive.length; i++) {
+          _removeOverlayState(toDropActive[i]);
+          if (!await stillNeed()) return;
+        }
+      }
+    }
+
     // T2 — pkmap burst (small; write/lookup, not ANN routing).
     await _partitionManager.evictPkmapPageCache(ratio: ratio);
 
-    // T3 — navigation only under CRITICAL / force; otherwise capacity LRU owns it.
+    // T3 — navigation & idle derived pending overlays only under CRITICAL / force.
     final isCritical =
         force || _dataStore.resourceManager?.status == ResourceStatus.critical;
     if (!isCritical) return;
+    if (_pendingOverlays.isNotEmpty) {
+      final toDrop = <_PendingOverlayState>[];
+      for (final state in _pendingOverlays.values) {
+        if (!_overlaySyncInFlight.containsKey(state.key)) {
+          toDrop.add(state);
+        }
+      }
+      for (int i = 0; i < toDrop.length; i++) {
+        _removeOverlayState(toDrop[i]);
+      }
+    }
     await _partitionManager.evictNavPageCache(ratio: ratio);
     await _graphEngine.evictNavWorkingSet(ratio: ratio);
   }
@@ -1764,9 +3357,12 @@ class VectorIndexManager {
   /// Clear all caches for a table.
   void clearCacheForTable(TableUid tableUid) {
     final prefix = '${tableUid.value}/';
-    _fieldIndexUidCache.removeWhere((k, _) => k.startsWith(prefix));
+    _fieldDescriptorCache.removeWhere((k, _) => k.startsWith(prefix));
+    _knownMissingMetaKeys.removeWhere((k) => k.startsWith(prefix));
     _pendingDeleteCache.removeWhere((k, _) => k.startsWith(prefix));
     _metaLoadingFutures.removeWhere((k, _) => k.startsWith(prefix));
+    _writeActivityByTable.remove(tableUid);
+    onPendingTableCleared(tableUid);
     _vectorCache.clearForTable(tableUid);
     _partitionManager.clearPageCacheForTable(tableUid);
     _graphEngine.clearCacheForTable(tableUid);
@@ -1776,14 +3372,19 @@ class VectorIndexManager {
   /// Clear all caches for a specific index.
   void clearCacheForIndex(TableUid tableUid, IndexUid indexUid) {
     final key = _pendingKey(tableUid, indexUid);
+    _knownMissingMetaKeys.remove(key);
     _pendingDeleteCache.remove(key);
+    final existingOverlay = _pendingOverlays[key];
+    if (existingOverlay != null) {
+      _removeOverlayState(existingOverlay);
+    }
     final metaPrefix = '${tableUid.value}/';
     _metaLoadingFutures.removeWhere(
       (k, _) =>
           k == key || (k.startsWith(metaPrefix) && k.contains(indexUid.value)),
     );
-    _fieldIndexUidCache.removeWhere(
-      (k, v) => k.startsWith(metaPrefix) && v == indexUid,
+    _fieldDescriptorCache.removeWhere(
+      (k, v) => k.startsWith(metaPrefix) && v?.indexUid == indexUid,
     );
     _vectorCache.clearForIndex(tableUid, indexUid);
     _partitionManager.clearFullyCachedForIndex(tableUid, indexUid);
@@ -1800,9 +3401,18 @@ class VectorIndexManager {
         await Future.wait(_metaLoadingFutures.values);
       } catch (_) {}
     }
+    if (_overlaySyncInFlight.isNotEmpty) {
+      try {
+        await Future.wait(_overlaySyncInFlight.values);
+      } catch (_) {}
+    }
     await _partitionManager.dispose();
     _metaLoadingFutures.clear();
-    _fieldIndexUidCache.clear();
+    _overlaySyncInFlight.clear();
+    _fieldDescriptorCache.clear();
+    _knownMissingMetaKeys.clear();
+    _writeActivityByTable.clear();
+    onAllPendingCleared();
     _vectorCache.clear();
     _partitionManager.clearPageCacheSync();
     _graphEngine.clearCache();
@@ -1996,5 +3606,153 @@ class VectorIndexManager {
       }
     }
     return f32;
+  }
+}
+
+final class _VectorFieldDescriptor {
+  final IndexUid indexUid;
+  final int dimensions;
+  final VectorDistanceMetric metric;
+
+  const _VectorFieldDescriptor({
+    required this.indexUid,
+    required this.dimensions,
+    required this.metric,
+  });
+}
+
+final class _PendingOverlayState {
+  final String key;
+  final TableUid tableUid;
+  final IndexUid indexUid;
+  final String fieldName;
+  final NghPendingOverlayIndex index;
+  final Set<String> dirtyPks = <String>{};
+  bool hydrated = false;
+  bool pendingRebuildAfterSync = false;
+  int generation = 0;
+  int lastAccessMs = DateTime.now().millisecondsSinceEpoch;
+
+  _PendingOverlayState({
+    required this.key,
+    required this.tableUid,
+    required this.indexUid,
+    required this.fieldName,
+    required this.index,
+  });
+}
+
+/// Zero-allocation O(1) fixed-size ring-buffer tracker for per-table vector
+/// write & overlay-build activity over a ~65-second sliding window
+/// (64 buckets × 1024ms).
+final class _VectorWriteActivityTracker {
+  static const int _bucketCount = 64;
+  static const int _bucketMask = _bucketCount - 1;
+
+  final Uint32List _writeOps = Uint32List(_bucketCount);
+  final Uint32List _writeRows = Uint32List(_bucketCount);
+  final Uint32List _builds = Uint32List(_bucketCount);
+
+  int _lastSec = -1;
+  int _lastWriteSec = -1;
+  int _windowWriteOps = 0;
+  int _windowWriteRows = 0;
+  int _windowBuilds = 0;
+  int _activeWriteSeconds = 0;
+
+  void _resetAll(int nowSec) {
+    _writeOps.fillRange(0, _bucketCount, 0);
+    _writeRows.fillRange(0, _bucketCount, 0);
+    _builds.fillRange(0, _bucketCount, 0);
+    _windowWriteOps = 0;
+    _windowWriteRows = 0;
+    _windowBuilds = 0;
+    _activeWriteSeconds = 0;
+    _lastSec = nowSec;
+  }
+
+  @pragma('vm:prefer-inline')
+  void _advanceTo(int nowSec) {
+    if (_lastSec < 0) {
+      _lastSec = nowSec;
+      return;
+    }
+    if (nowSec <= _lastSec) return;
+    final delta = nowSec - _lastSec;
+    if (delta >= _bucketCount) {
+      _resetAll(nowSec);
+      return;
+    }
+    for (int i = 1; i <= delta; i++) {
+      final slot = (_lastSec + i) & _bucketMask;
+      final ops = _writeOps[slot];
+      if (ops != 0) {
+        _windowWriteOps -= ops;
+        _writeOps[slot] = 0;
+        _activeWriteSeconds--;
+      }
+      final rows = _writeRows[slot];
+      if (rows != 0) {
+        _windowWriteRows -= rows;
+        _writeRows[slot] = 0;
+      }
+      final builds = _builds[slot];
+      if (builds != 0) {
+        _windowBuilds -= builds;
+        _builds[slot] = 0;
+      }
+    }
+    _lastSec = nowSec;
+  }
+
+  @pragma('vm:prefer-inline')
+  void recordWrite(int nowSec, {required int rows}) {
+    // Fast quiet-period reset: if the table had no writes for at least
+    // quietRecoverySec before this new write, treat prior burst history as
+    // settled so subsequent low-frequency writes regain immediate visibility
+    // without waiting a full 65s window.
+    if (_lastWriteSec >= 0 &&
+        (nowSec - _lastWriteSec) >= VectorIndexManager._autoQuietRecoverySec) {
+      _resetAll(nowSec);
+    } else {
+      _advanceTo(nowSec);
+    }
+    final slot = nowSec & _bucketMask;
+    if (_writeOps[slot] == 0) {
+      _activeWriteSeconds++;
+    }
+    _writeOps[slot] += 1;
+    _windowWriteOps += 1;
+    final safeRows = rows > 0 ? rows : 1;
+    _writeRows[slot] += safeRows;
+    _windowWriteRows += safeRows;
+    _lastWriteSec = nowSec;
+  }
+
+  @pragma('vm:prefer-inline')
+  void recordBuild(int nowSec) {
+    _advanceTo(nowSec);
+    final slot = nowSec & _bucketMask;
+    _builds[slot] += 1;
+    _windowBuilds += 1;
+  }
+
+  @pragma('vm:prefer-inline')
+  bool isSustainedWritePressure({
+    required int nowSec,
+    required int quietRecoverySec,
+    required int maxBuilds,
+    required int maxActiveSeconds,
+    required int maxWriteOps,
+    required int maxWriteRows,
+  }) {
+    _advanceTo(nowSec);
+    if (_lastWriteSec >= 0 && (nowSec - _lastWriteSec) >= quietRecoverySec) {
+      return false;
+    }
+    return _windowBuilds >= maxBuilds ||
+        _activeWriteSeconds >= maxActiveSeconds ||
+        _windowWriteOps >= maxWriteOps ||
+        _windowWriteRows >= maxWriteRows;
   }
 }

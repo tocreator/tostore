@@ -20,7 +20,7 @@ ToStore v3.x is a major release with significant improvements:
 | **Enhanced WAL Recovery** | Handles power outages and crashes with zero data loss |
 | **Storage Reduction** | Optimized data footprint |
 | **Pure Dart Support** | Better server-side compatibility |
-| **Massive Data Scale** | Supports TB/PB-level data on edge devices |
+| **Massive Data Scale** | Single-node capacity is bounded only by device storage |
 | **Constant-Time Index Lookups** | O(1) for primary keys and indexed fields |
 
 > [!IMPORTANT]
@@ -179,7 +179,7 @@ ToStore v3.x 是一个重大版本更新，包含以下重要改进：
 | **增强恢复** | 断电和崩溃后零数据丢失 |
 | **存储空间减少** | 优化数据占用 |
 | **纯 Dart 支持** | 更好的服务端兼容性 |
-| **超大规模数据** | 边缘设备支持 TB/PB 级数据 |
+| **超大规模数据** | 单机承载容量仅受限于设备存储空间 |
 | **索引查询性能恒定** | 主键和索引字段保持 O(1) 性能 |
 
 

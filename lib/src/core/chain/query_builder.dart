@@ -26,6 +26,7 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   })? _cachedPureVector;
 
   // related query related properties
@@ -512,6 +513,9 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
   /// recall@K. When null, uses [VectorIndexConfig.defaultSearchDepth] (`50`).
   /// [distanceThreshold] Maximum distance threshold to consider as a candidate.
   /// [minScore] Minimum normalized similarity score threshold (0.0 ~ 1.0).
+  /// [consistency] Read consistency strategy for balancing latency and
+  /// immediate visibility of newly written data. When null, uses
+  /// [DataStoreConfig.defaultVectorReadConsistency].
   QueryBuilder matchVector(
     String field,
     VectorData queryVector, {
@@ -519,6 +523,7 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   }) {
     _conditionCount++;
     _ensureConditionTree();
@@ -529,6 +534,7 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
       searchDepth: searchDepth,
       distanceThreshold: distanceThreshold,
       minScore: minScore,
+      consistency: consistency,
     );
     _clauseFlags |= QueryClauseMask.matchVector;
     _onChanged();
@@ -547,6 +553,7 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   }) {
     _conditionCount++;
     _ensureConditionTree();
@@ -557,6 +564,7 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
       searchDepth: searchDepth,
       distanceThreshold: distanceThreshold,
       minScore: minScore,
+      consistency: consistency,
     );
     _clauseFlags |= QueryClauseMask.matchVector | QueryClauseMask.orClause;
     _onChanged();
@@ -1587,6 +1595,7 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
       int? searchDepth,
       double? distanceThreshold,
       double? minScore,
+      ReadConsistency? consistency,
     }) pure,
   ) async {
     final stopwatch = Stopwatch()..start();
@@ -1614,6 +1623,7 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
       searchDepth: pure.searchDepth,
       distanceThreshold: pure.distanceThreshold,
       minScore: pure.minScore,
+      consistency: pure.consistency,
     );
 
     final hasMore = vecResults.length >= effectiveLimit;

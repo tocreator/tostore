@@ -38,13 +38,11 @@
 
 ## <a id="why-tostore"></a>Warum ToStore wählen?
 
-ToStore ist eine moderne Daten-Engine für die AGI-Ära und Edge-Intelligence-Szenarien. Basierend auf einer Self-Routing-Knotenarchitektur bietet sie Knoten hohe Autonomie und elastische horizontale Skalierbarkeit, wobei Leistung und Datenumfang logisch entkoppelt werden — Edge- und Cloud-Einzelknoten sind auf strukturierte Tabellen im Billionen-Maßstab ausgelegt; Vektor- und Sparse-Text-Abruf zielen ebenfalls auf 10B+ ab.
+ToStore ist eine moderne Daten-Engine für die AGI-Ära und deckt mit einer einheitlichen Architektur lokale, Edge- und Cloud-Szenarien ab. Sie vereint relationale strukturierte Daten, Key-Value, dichte Vektoren, neuronale Sparse-Vektoren und unstrukturierten Text; mit integrierter Volltextsuche (lexikalischer Abruf), Vektorsuche, neuronalem Sparse-Abruf und multimodaler Hybrid-Suche (mehrwegige Recall-Fusion). Operations- und Abrufleistung sind logisch vom Datenumfang entkoppelt — selbst ein gewöhnlicher Edge-Einzelknoten trägt ultragroße Datenmengen, die Kapazität wird durch den Festplattenspeicher bestimmt.
 
-Runtime-Modellierung und nicht-blockierende Ausführungspfade halten die Architekturentwicklung stets online und vollständig transparent für den Geschäftsbetrieb – deklarativer Schemawechsel, Rotation der Datenkodierungsschlüssel und umfangreiches Daten-Refactoring erfolgen nahtlos online. Es unterstützt Agenten und automatisiertes O&M mit Tabellenerstellung zur Laufzeit, dynamischer Speicherevolution sowie deren autonomer Evolution und kontinuierlicher Iteration — ohne Dienstunterbrechung.
+Runtime-Modellierung und nicht-blockierende Ausführungspfade halten die Architekturentwicklung stets online: deklarative Schemaänderungen, Schlüsselrotation und massives Daten-Refactoring erfolgen ohne Ausfallzeit. Unterstützt Tabellenerstellung zur Laufzeit, dynamische Speicherevolution sowie automatisiertes O&M, autonome Evolution und kontinuierliche Iteration — ohne Dienstunterbrechung. Enterprise-Fähigkeiten umfassen ACID-Transaktionen, komplexe relationale Abfragen (JOINs, kaskadierende Fremdschlüssel), TTL auf Tabellenebene, Kapazitäts-Eviction (FIFO / LRU), Aggregationen, atomare Ausdrücke, Verschlüsselung, Multi-Space-Isolierung mit globalem Sharing, Selbstheilung und ein standardisiertes Statuscode-Protokoll — für hochparallele Workloads, Sandbox-Simulation und Multi-Tenant-Szenarien, und natürlich passend zu Agenten-Anforderungen an Gedächtnismetabolismus, kognitive Subjektisolation, deterministisches Feedback und Selbstkorrektur.
 
-Es vereint relationale strukturierte Daten, dichte Vektoren, neuronale Sparse-Vektoren und unstrukturierten Text in einer Engine, mit integriertem lexikalischem Textabruf, dichtem Vektorabruf, neuronalem Sparse-Abruf und mehrwegiger Recall-Fusion. Enterprise-Funktionen umfassen ACID-Transaktionen, komplexe relationale Abfragen (JOINs, kaskadierende Fremdschlüssel), TTL auf Tabellenebene, Aggregationen sowie verteilte Primärschlüsselalgorithmen, atomare Ausdrücke, Verschlüsselung, Multi-Space-Isolierung und Selbstheilung.
-
-Da sich die Datenverarbeitung zunehmend in Richtung Edge Intelligence verlagert, sind Geräte nicht mehr nur „Inhaltsanzeigen". Sie sind intelligente Knoten für lokale Erzeugung, Umweltbewusstsein, Echtzeitentscheidungen und koordinierten Datenfluss. ToStore bietet dem Edge verteilte Funktionen für riesige Datensätze und komplexe lokale KI-Generierung. Die tiefe intelligente Zusammenarbeit zwischen Edge- und Cloud-Knoten schafft eine zuverlässige Datengrundlage für multimodale Interaktion, Langzeitgedächtnis, RAG und lokale Wissensbasen, Hybridabruf, räumliche Modellierung, autonome Edge-Zusammenarbeit und ähnliche Szenarien.
+Mit dem Einzug immersiver Open Worlds, Mixed Reality und immer verfügbarer Companion-Agenten reicht die Rechenleistung bis zum Endgerät: Terminals werden intelligente Knoten für lokale Generierung, Umgebungswahrnehmung, Echtzeitentscheidungen und Datenkollaboration. Traditionelle Datenbanken erfüllen selten zugleich niedrige Latenz, hohe Verfügbarkeit, Offline-First und Online-Evolution. ToStore entstand dafür — mit Self-Routing-Knotenarchitektur und mehreren verteilten Primärschlüsselalgorithmen sind Knoten hochautonom und elastisch horizontal skalierbar. Sofort als lokaler Standalone-Engine nutzbar oder weiterentwickelbar zu Cloud-Mehrknoten-Clustern mit Edge–Cloud-Kollaboration — Datenbasis für multimodale Interaktion, Kurz- und Langzeitgedächtnis, RAG, lokale Wissensbasen, räumliche Modellierung und autonome Edge-Zusammenarbeit.
 
 ## <a id="key-features"></a>Hauptmerkmale
 
@@ -66,7 +64,7 @@ Da sich die Datenverarbeitung zunehmend in Richtung Edge Intelligence verlagert,
 
 - 🔍 **Strukturierte Abfragen und Hybridabruf**
   - Komplexe Prädikate, JOINs, Aggregationen, TTL auf Tabellenebene und Kapazitätsbereinigung (FIFO / LRU)
-  - Lexikalischer Text, dichte Vektoren und neuronaler Sparse-Abruf in derselben Abfragekette
+  - Volltextsuche (lexikalisch), dichte Vektoren und neuronaler Sparse-Abruf in derselben Abfragekette
   - Mehrwegiges Recall-Fusion-Ranking; Scores und Kanaldiagnosen im Ergebnis
 
 - ⚡ **Parallele Ausführung und Ressourcenplanung**
@@ -89,7 +87,7 @@ Fügen Sie `tostore` zu Ihrem `pubspec.yaml` hinzu:
 
 ```yaml
 dependencies:
-  tostore: ^3.6.3
+  tostore: ^3.6.5
 ```
 
 ### For AI Coding Assistants
@@ -740,7 +738,7 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 
 Lexikalischer Textabruf, dichter Vektorabruf und neuronaler Sparse-Abruf teilen sich eine Abfragekette (`matchText` / `matchVector` / `matchSparse`): kombinieren Sie sie mit strukturierten Prädikaten in derselben Kette oder fusionieren Sie mehrere Recall-Zweige. Scores und Kanaldiagnosen werden in `QueryResult.retrieval` zurückgegeben und sind 1:1 auf `data`-Zeilen ausgerichtet. Wenn nur Primärschlüssel und Scores nötig sind, bevorzugen Sie `.select(['id'])` (oder Ihren PK-Feldnamen), damit die Engine keine vollständigen Tabellenzeilen materialisiert — sonst lädt der Hybridabruf komplette Datensätze (inkl. großer Embeddings) und der Durchsatz kann stark sinken. Für dediziertes ANN ohne Filter oder Fusion liefert `db.vectorSearch(...)` mit demselben Kernsuchpfad `List<VectorSearchResult>` (Primärschlüssel + Score).
 
-**Suchsichtbarkeit**: Nach erfolgreichem Insert/Update sind normale Indizes, Textindizes und Sparse-Indizes sofort suchbar; Vektorindizes werden nicht an den Schreibpfad gekoppelt (um den Durchsatz nicht zu belasten) und sind nicht sofort suchbar. Wenn Sie sie für die Suche brauchen, rufen Sie nach Ihrem Geschäftsbatch `await db.flush()` auf (optionale Bequemlichkeit); erst danach nehmen sie an `matchVector` / `vectorSearch` teil.
+**Suchsichtbarkeit**: Nach erfolgreichem Insert/Update/Delete sind normale Indizes, Textindizes und Sparse-Indizes sofort suchbar. Die Sichtbarkeit der Vektorsuche steuert `ReadConsistency` (pro Abfrage `consistency`, oder global über `DataStoreConfig.defaultVectorReadConsistency`, Standard `auto`): nach seltenen oder kleinen Schreibvorgängen bleiben neue Vektoren sofort suchbar; bei anhaltend hoher Schreibfrequenz oder großen Batches priorisiert `auto` den Suchdurchsatz, und neue Daten werden nach Abschluss der Hintergrundsynchronisierung sichtbar. Nutzen Sie `strong`, wenn jede neueste Schreiboperation sofort suchbar sein muss, oder `eventual`, wenn nur synchronisierte Indexdaten durchsucht werden sollen.
 
 ```dart
 await db.createTables([
@@ -883,6 +881,7 @@ final ann = await db.vectorSearch(
   - `field` / `vector`: Zielfeld und Abfragevektor
   - `searchDepth`: `>= 1`, Standard `50`; größere Werte erhöhen meist Recall und Latenz; approximativer Nearest Neighbor — **kein** garantiertes Recall@K
   - `distanceThreshold`: Distanzobergrenze
+  - `consistency`: `ReadConsistency` (`auto` / `strong` / `eventual`); weglassen → `DataStoreConfig.defaultVectorReadConsistency`
 - Gemeinsam
   - `weight`: Mehrweg-Fusionsgewicht; Standard `1.0`
   - `minScore`: Relevanzuntergrenze
@@ -1499,6 +1498,8 @@ await for (final record in db.streamQuery('vector_data')
 }
 ```
 
+Die Verwaltung mehrerer Knoten übernimmt ToStore Server.
+
 ## <a id="primary-key-examples"></a>Beispiele für Primärschlüssel
 
 ToStore bietet mehrere verteilte Primärschlüsselalgorithmen für verschiedene Geschäftsszenarien:
@@ -1915,6 +1916,7 @@ final plain2 = ToCrypto.decode(cipher2, key: key, aad: aad);
 | **`cacheMemoryBudgetMB`** | (automatisch) | **Feingranulare Speicherverwaltung.** Gesamtcache-Speicherbudget. Die Engine nutzt es, um die LRU-Rückgewinnung automatisch voranzutreiben. |
 | **`enableJournal`** | **wahr** | **Selbstheilung bei Abstürzen.** Wenn diese Option aktiviert ist, kann sich der Motor nach Abstürzen oder Stromausfällen automatisch erholen. |
 | **`defaultRecoveryDurability`** | **`standard`** | **Wiederherstellungsgarantie bei Antwort.** Definiert die Stufe der Selbstheilungswiederherstellung vor Rückgabe des Ergebnisses von Schreiboperationen:<br>• **`standard` (Standard)**: **Vor der Antwort absturzsicher.** Garantiert Selbstheilung gegen App-Abstürze, unbehandelte Ausnahmen und OOM-Kills.<br>• **`durable`**: **Vor der Antwort stromausfallsicher.** Vor der Rückgabe physisch persistiert; garantiert Selbstheilung auch bei plötzlichem Stromausfall.<br>• **`async`**: **Maximaler Durchsatz.** Antwortet sofort und speichert im Hintergrund; nach der Rückgabe bei kleinen Datenmengen meist nur ein extrem kurzes Fenster von wenigen Millisekunden bis zur persistenten Speicherung. |
+| **`defaultVectorReadConsistency`** | **`auto`** | **Standard-Konsistenz der Vektorsuche**, wenn `consistency` bei `vectorSearch` / `matchVector` weggelassen wird:<br>• **`auto` (Standard)**: Balance zwischen Latenz und Sichtbarkeit — sofort nach seltenen/kleinen Schreibvorgängen; bei anhaltend hoher Schreibfrequenz oder großen Batches Priorität für Suchdurchsatz bis zur Hintergrundsynchronisierung.<br>• **`strong`**: Schließt stets die neuesten Schreibvorgänge ein (kann unter starker Schreiblast Latenz erhöhen).<br>• **`eventual`**: Durchsucht nur synchronisierte Indexdaten für maximal stabilen Durchsatz. |
 | **`persistRecoveryOnCommit`** | **wahr** | **Starke Haltbarkeitsgarantie.** Wenn dies zutrifft, werden festgeschriebene Transaktionen mit dem physischen Speicher synchronisiert. Bei „false“ erfolgt die Löschung asynchron im Hintergrund, um die Geschwindigkeit zu erhöhen, wobei bei extremen Abstürzen ein geringes Risiko besteht, dass eine kleine Datenmenge verloren geht. |
 | **`ttlCleanupIntervalMs`** | **300000** | **Globale TTL-Abfrage.** Das Hintergrundintervall zum Scannen abgelaufener Daten, wenn die Engine nicht im Leerlauf ist. Niedrigere Werte löschen abgelaufene Daten früher, kosten aber mehr Overhead. |
 | **`kvCapacityConfig`** | **null** | **Space-KV-Kapazität.** FIFO/LRU-Limit für space-bezogene Keys; kein `sourceField`. Siehe [Kapazitätsbereinigung](#capacity-eviction). |

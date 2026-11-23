@@ -17,6 +17,7 @@ import '../model/expr.dart';
 import '../model/join_clause.dart';
 import '../model/query_aggregation.dart';
 import '../model/query_result.dart';
+import '../model/read_consistency.dart';
 import '../model/result_status.dart';
 import '../model/result_type.dart';
 import '../model/sparse_vector_data.dart';

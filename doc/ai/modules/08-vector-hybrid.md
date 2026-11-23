@@ -20,6 +20,8 @@ source_apis:
   - TextSearchMode
   - VectorFieldConfig
   - VectorIndexConfig
+  - ReadConsistency
+  - DataStoreConfig.defaultVectorReadConsistency
 version: 3.x
 status: complete
 ---
@@ -77,9 +79,17 @@ IndexSchema(fields: ['features'], type: IndexType.sparse)
 
 Document-side sparse weights SHOULD fall in `(0, 1]`. Build values with `SparseVectorData(...)` / `SparseVectorData.fromMap(...)`.
 
-### Search visibility
+### Search visibility & ReadConsistency
 
-After insert/update success: btree, **text**, and **sparse** indexes are immediately searchable. **Vector** indexes are not built on the write path; call `await db.flush()` after the business batch before `matchVector` / `vectorSearch`.
+After insert/update/delete success: btree, **text**, and **sparse** indexes are immediately searchable. For **vector** search (`vectorSearch`, `matchVector`, `orMatchVector`), visibility is controlled by `ReadConsistency` (per-query `consistency:` parameter, or globally via `DataStoreConfig.defaultVectorReadConsistency`, default `ReadConsistency.auto`):
+
+| `ReadConsistency` | Behavior |
+| :--- | :--- |
+| `auto` (default) | Automatically balances search latency and visibility. Newly written data is immediately searchable after low-frequency or small writes; during sustained high-frequency or large batch writes, queries prioritize low latency and high throughput, and new data becomes visible once background synchronization completes. |
+| `strong` | Always includes all latest writes so newly written data is immediately searchable; may increase single-query latency during high-frequency or large batch writes. |
+| `eventual` | Prioritizes maximum search performance and stable throughput by searching only synchronized index data; newly written data becomes visible once background synchronization completes. |
+
+Writes inside an active transaction are visible within that transaction under `auto` and `strong` (and rolled back on abort).
 
 ### Distance and score semantics
 
@@ -121,6 +131,7 @@ QueryBuilder matchVector(
   int? searchDepth, // default VectorIndexConfig.defaultSearchDepth (50)
   double? distanceThreshold,
   double? minScore,
+  ReadConsistency? consistency, // null -> DataStoreConfig.defaultVectorReadConsistency (auto)
 });
 QueryBuilder orMatchVector(...); // same params, OR branch
 ```
@@ -131,6 +142,7 @@ QueryBuilder orMatchVector(...); // same params, OR branch
 | `searchDepth` | Per-query search depth (`>= 1`, **no max**); omit → default `50`. Larger values typically raise recall and latency. Best-effort ANN — **not** a guaranteed recall@K |
 | `minScore` | Normalized similarity floor `[0,1]` |
 | `distanceThreshold` | Distance ceiling |
+| `consistency` | `ReadConsistency` (`auto` / `strong` / `eventual`); omit → `DataStoreConfig.defaultVectorReadConsistency` |
 | chain `limit` | Acts as topK |
 
 ```dart
@@ -191,6 +203,7 @@ Future<List<VectorSearchResult>> vectorSearch(
   int? searchDepth,
   double? distanceThreshold,
   double? minScore, // relevance floor (same as matchVector)
+  ReadConsistency? consistency, // null -> DataStoreConfig.defaultVectorReadConsistency (auto)
 });
 ```
 
@@ -271,4 +284,4 @@ final results = await db.query('documents')
   .limit(10);
 ```
 
-`TextQuery.text(String)` — raw query text; the engine tokenizes it. `TextQuery.terms(List<String>)` — caller-supplied terms, each weight 1; repeated strings add weight. `TextQuery.termsWeighted(List<TextTerm>)` — caller-supplied terms with explicit `weight` on each `TextTerm`; weights of the same term are summed; non-positive weights are dropped. Pre-tokenized Latin terms are trimmed and lowercased to match the indexed form, so `Kernel` matches `kernel` and equivalent variants sum their weights. `matchText` / `matchSparse` / `matchVector` on the same chain is multi-way fusion (default `weightedScore`). Opt into rank-only fusion with `.fusionMethod(RetrievalFusionMethod.rrf)`. A structured `where*` on that chain is a filter over the recalled records. Text and sparse inserts are searchable before flush. `limit` is topK. Scores are in `retrieval.entries`, aligned with `data` (see scoring tables above).
+`TextQuery.text(String)` — raw query text; the engine tokenizes it. `TextQuery.terms(List<String>)` — caller-supplied terms, each weight 1; repeated strings add weight. `TextQuery.termsWeighted(List<TextTerm>)` — caller-supplied terms with explicit `weight` on each `TextTerm`; weights of the same term are summed; non-positive weights are dropped. Pre-tokenized Latin terms are trimmed and lowercased to match the indexed form, so `Kernel` matches `kernel` and equivalent variants sum their weights. `matchText` / `matchSparse` / `matchVector` on the same chain is multi-way fusion (default `weightedScore`). Opt into rank-only fusion with `.fusionMethod(RetrievalFusionMethod.rrf)`. A structured `where*` on that chain is a filter over the recalled records. Text and sparse writes are immediately searchable before flush; dense vector visibility follows `ReadConsistency` (see above). `limit` is topK. Scores are in `retrieval.entries`, aligned with `data` (see scoring tables above).

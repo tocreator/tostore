@@ -11,6 +11,7 @@ import '../model/db_startup_stage.dart';
 import '../model/flush_mode.dart';
 import '../model/migration_task.dart';
 import '../model/query_result.dart';
+import '../model/read_consistency.dart';
 import '../model/space_info.dart';
 import '../model/table_info.dart';
 import '../model/table_schema.dart';
@@ -140,6 +141,7 @@ abstract class DataStoreInterface {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   });
 
   /// switch space

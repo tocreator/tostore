@@ -31,6 +31,7 @@ import '../../model/memory_info.dart';
 import '../../model/meta_info.dart';
 import '../../model/migration_task.dart';
 import '../../model/query_result.dart';
+import '../../model/read_consistency.dart';
 import '../../model/result_status.dart';
 import '../../model/result_type.dart';
 import '../../model/space_info.dart';
@@ -8053,6 +8054,7 @@ class DataStoreImpl {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   }) {
     // Avoid `async` on the hot path — an async body always schedules a
     // microtask even when table context + ANN are already resident.
@@ -8065,6 +8067,7 @@ class DataStoreImpl {
             searchDepth: searchDepth,
             distanceThreshold: distanceThreshold,
             minScore: minScore,
+            consistency: consistency,
           ));
     }
     final mgr = _vectorIndexManager;
@@ -8081,6 +8084,7 @@ class DataStoreImpl {
         searchDepth: searchDepth,
         distanceThreshold: distanceThreshold,
         minScore: minScore,
+        consistency: consistency,
       );
     }
     return getTableContext(tableName).then((table) => mgr.vectorSearch(
@@ -8091,6 +8095,7 @@ class DataStoreImpl {
           searchDepth: searchDepth,
           distanceThreshold: distanceThreshold,
           minScore: minScore,
+          consistency: consistency,
         ));
   }
 

@@ -155,6 +155,79 @@ class TreeCache<T> {
     return g != null && g.hasChildData;
   }
 
+  /// Synchronously visit all flat leaf entries in an exact group without
+  /// building an ordered view or allocating per-entry path lists.
+  ///
+  /// Return `false` from [onEntry] to stop iteration early.
+  void forEachGroupFlatEntry(
+    dynamic groupKey,
+    bool Function(Object? leafKey, T value) onEntry,
+  ) {
+    final k = _normalizeKey(groupKey);
+    if (k.length != groupDepth) return;
+    final g = _getGroupForKey(k, create: false);
+    if (g == null || !g.hasChildData) return;
+    if (g.orderEnabled) {
+      final live = g.flatLive;
+      if (live == null) return;
+      for (final e in live.entries) {
+        if (!onEntry(e.key, e.value.value)) return;
+      }
+      return;
+    }
+    for (final e in g.flat.entries) {
+      if (!onEntry(e.key, e.value)) return;
+    }
+  }
+
+  /// Synchronously snapshot flat `(leafKey, value)` references in an exact
+  /// group without triggering ordered-view construction.
+  ///
+  /// Safe to iterate across async yield points without risking
+  /// `ConcurrentModificationError`.
+  List<({String key, T value})> snapshotGroupFlatEntries(dynamic groupKey) {
+    final k = _normalizeKey(groupKey);
+    if (k.length != groupDepth) return const [];
+    final g = _getGroupForKey(k, create: false);
+    if (g == null || !g.hasChildData) return const [];
+    final out = <({String key, T value})>[];
+    if (g.orderEnabled) {
+      final live = g.flatLive;
+      if (live == null) return const [];
+      for (final e in live.entries) {
+        final lk = e.key;
+        out.add((key: lk is String ? lk : lk.toString(), value: e.value.value));
+      }
+      return out;
+    }
+    for (final e in g.flat.entries) {
+      final lk = e.key;
+      out.add((key: lk is String ? lk : lk.toString(), value: e.value));
+    }
+    return out;
+  }
+
+  /// Synchronously snapshot flat leaf keys in an exact group without boxing
+  /// `(key, value)` records. Safe to iterate across async yield points.
+  List<String> snapshotGroupFlatKeys(dynamic groupKey) {
+    final k = _normalizeKey(groupKey);
+    if (k.length != groupDepth) return const <String>[];
+    final g = _getGroupForKey(k, create: false);
+    if (g == null || !g.hasChildData) return const <String>[];
+    final Iterable<Object?> rawKeys;
+    if (g.orderEnabled) {
+      final live = g.flatLive;
+      if (live == null || live.isEmpty) return const <String>[];
+      rawKeys = live.keys;
+    } else {
+      if (g.flat.isEmpty) return const <String>[];
+      rawKeys = g.flat.keys;
+    }
+    return <String>[
+      for (final lk in rawKeys) lk is String ? lk : lk.toString(),
+    ];
+  }
+
   /// Non-empty top-level group keys (groupDepth=1: one key per group).
   ///
   /// A root key remaining in [_groupsRoot] after the first insert is not enough

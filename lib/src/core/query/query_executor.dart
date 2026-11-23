@@ -13,6 +13,7 @@ import '../../model/index_search.dart';
 import '../../model/join_clause.dart';
 import '../../model/query_aggregation.dart';
 import '../../model/query_result.dart';
+import '../../model/read_consistency.dart';
 import '../../model/result_status.dart';
 import '../../model/result_type.dart';
 import '../../model/sparse_vector_data.dart';
@@ -743,6 +744,7 @@ class QueryExecutor {
               searchDepth: pure.searchDepth,
               distanceThreshold: pure.distanceThreshold,
               minScore: pure.minScore,
+              consistency: pure.consistency,
             ),
             effectiveLimit: limit ?? _dataStore.config.defaultQueryLimit,
             effectiveOffset: offset ?? 0,
@@ -816,6 +818,7 @@ class QueryExecutor {
                 searchDepth: v.searchDepth,
                 distanceThreshold: v.distanceThreshold,
                 minScore: v.minScore,
+                consistency: v.consistency,
               ),
               filterCondition: filtered.filter,
               effectiveLimit: effectiveLimit,
@@ -5368,6 +5371,8 @@ class QueryExecutor {
       searchDepth: spec.searchDepth,
       distanceThreshold: spec.distanceThreshold,
       minScore: spec.minScore,
+      consistency: spec.consistency,
+      readFromFileOnly: readFromFileOnly,
     );
 
     if (vecResults.isEmpty) {
@@ -5532,6 +5537,8 @@ class QueryExecutor {
       searchDepth: spec.searchDepth,
       distanceThreshold: spec.distanceThreshold,
       minScore: spec.minScore,
+      consistency: spec.consistency,
+      readFromFileOnly: readFromFileOnly,
     );
 
     if (vecResults.isEmpty) {
@@ -5786,6 +5793,8 @@ class QueryExecutor {
                       searchDepth: spec.searchDepth,
                       distanceThreshold: spec.distanceThreshold,
                       minScore: spec.minScore,
+                      consistency: spec.consistency,
+                      readFromFileOnly: readFromFileOnly,
                     ) ??
                     const <VectorSearchResult>[];
 
@@ -6472,6 +6481,7 @@ class _VectorMatchSpec {
   final int? searchDepth;
   final double? distanceThreshold;
   final double? minScore;
+  final ReadConsistency? consistency;
 
   _VectorMatchSpec({
     required this.field,
@@ -6480,7 +6490,23 @@ class _VectorMatchSpec {
     this.searchDepth,
     this.distanceThreshold,
     this.minScore,
+    this.consistency,
   });
+
+  static ReadConsistency? _parseReadConsistency(dynamic raw) {
+    if (raw is ReadConsistency) return raw;
+    if (raw is String) {
+      switch (raw.toLowerCase()) {
+        case 'auto':
+          return ReadConsistency.auto;
+        case 'strong':
+          return ReadConsistency.strong;
+        case 'eventual':
+          return ReadConsistency.eventual;
+      }
+    }
+    return null;
+  }
 
   static _VectorMatchSpec? extract(Map<String, dynamic>? where) {
     if (where == null || where.isEmpty) return null;
@@ -6508,6 +6534,7 @@ class _VectorMatchSpec {
             distanceThreshold:
                 (payload['distanceThreshold'] as num?)?.toDouble(),
             minScore: (payload['minScore'] as num?)?.toDouble(),
+            consistency: _parseReadConsistency(payload['consistency']),
           );
         }
       }

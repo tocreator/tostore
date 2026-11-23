@@ -294,6 +294,63 @@ class BufferTreeStore {
     return pendingRecordCache.hasGroupEntries(tableUid);
   }
 
+  int pendingRecordCountForUid(TableUid tableUid) {
+    return pendingRecordCache.groupEntryCount(tableUid);
+  }
+
+  bool hasTxnWritesForUid(String txId, TableUid tableUid) {
+    return txnRecordCache.hasGroupEntries([txId, tableUid]);
+  }
+
+  int txnRecordCountForUid(String txId, TableUid tableUid) {
+    return txnRecordCache.groupEntryCount([txId, tableUid]);
+  }
+
+  /// Zero-allocation synchronous flat visit of pending records for [tableUid]
+  /// (never builds an ordered view).
+  void forEachPendingRecordFastSync(
+    TableUid tableUid,
+    bool Function(String pk, BufferEntry entry) onEntry,
+  ) {
+    pendingRecordCache.forEachGroupFlatEntry(tableUid, (leafKey, entry) {
+      final pk = leafKey is String ? leafKey : leafKey.toString();
+      return onEntry(pk, entry);
+    });
+  }
+
+  /// Zero-allocation synchronous flat visit of txn records for [txId]/[tableUid].
+  void forEachTxnRecordFastSync(
+    String txId,
+    TableUid tableUid,
+    bool Function(String pk, BufferEntry entry) onEntry,
+  ) {
+    txnRecordCache.forEachGroupFlatEntry([txId, tableUid], (leafKey, entry) {
+      final pk = leafKey is String ? leafKey : leafKey.toString();
+      return onEntry(pk, entry);
+    });
+  }
+
+  /// Lightweight key-only snapshot of pending records for async chunked sync
+  /// (avoids boxing per-entry records on large 100k+ batches).
+  List<String> snapshotPendingKeysForUid(TableUid tableUid) {
+    return pendingRecordCache.snapshotGroupFlatKeys(tableUid);
+  }
+
+  /// Lightweight reference snapshot of pending records for async chunked sync.
+  List<({String key, BufferEntry value})> snapshotPendingRecordsForUid(
+    TableUid tableUid,
+  ) {
+    return pendingRecordCache.snapshotGroupFlatEntries(tableUid);
+  }
+
+  /// Lightweight reference snapshot of txn records for async chunked scan.
+  List<({String key, BufferEntry value})> snapshotTxnRecordsForUid(
+    String txId,
+    TableUid tableUid,
+  ) {
+    return txnRecordCache.snapshotGroupFlatEntries([txId, tableUid]);
+  }
+
   /// TableUids that currently have pending record records (O(pending tables)).
   ///
   /// Uses [TreeCache.listNonEmptyRootKeys], which requires each table group to
@@ -1305,6 +1362,7 @@ class BufferTreeStore {
     _evictQueue.removeWhere((t) => t.tableUid == tableUid);
     pendingRecordCache.remove([tableUid]);
     pendingIndexCache.remove([tableUid]);
+    _dataStore.vectorIndexManager?.onPendingTableCleared(tableUid);
     await txnRecordCache.removeWhere(
       (key, _) => key.length >= 2 && key[1] == tableUid,
       yieldLabel: 'BufferTreeStore.clearTable.txnRecord',
@@ -1321,6 +1379,7 @@ class BufferTreeStore {
     bumpEvictGeneration();
     pendingRecordCache.clear();
     pendingIndexCache.clear();
+    _dataStore.vectorIndexManager?.onAllPendingCleared();
   }
 
   void clearAll() {
@@ -1329,6 +1388,7 @@ class BufferTreeStore {
     pendingIndexCache.clear();
     txnRecordCache.clear();
     txnIndexCache.clear();
+    _dataStore.vectorIndexManager?.onAllPendingCleared();
   }
 
   // -------------------- Max PK / insert keys --------------------
@@ -1603,37 +1663,53 @@ class BufferTreeStore {
     // Soft budget (~200MB): enough for ~100k-row benchmark. Over budget = skip
     // promote for remaining PKs in this batch (still evict pending).
     var allowPromote = table != null && tdm.canFlushPromoteToHotCache;
+    final vim = _dataStore.vectorIndexManager;
 
-    for (final pk in task.flushedWalByPk.keys) {
-      if (task.gen != _evictGeneration || _dataStore.isClosing) return;
-      final y = yc.maybeYield();
-      if (y != null) await y;
-
-      final live = pendingRecordCache.peekPoint2(tableUid, pk);
-      if (live == null) continue;
-      // Keep when a newer enqueue replaced this row after the flush snapshot.
-      if (live.walPointer != task.flushedWalByPk[pk]) continue;
-
-      // Only insert needs promote: update already refreshes an existing hot entry
-      // on buffer enqueue; delete already removes it.
-      if (table != null &&
-          allowPromote &&
-          live.operation == BufferOperationType.insert) {
-        allowPromote =
-            tdm.tryPromoteFlushedPendingRecordToHotCache(table, pk, live);
-      }
-
-      pendingRecordCache.removePoint2(tableUid, pk);
-
-      final paths = task.indexPathsByPk[pk];
-      if (paths == null || paths.isEmpty) continue;
-      for (final path in paths) {
+    try {
+      for (final pk in task.flushedWalByPk.keys) {
         if (task.gen != _evictGeneration || _dataStore.isClosing) return;
-        final y2 = yc.maybeYield();
-        if (y2 != null) await y2;
-        // Exact leaf only -- length <= groupDepth would prefix-delete whole groups.
-        if (path.length <= indexGroupDepth) continue;
-        pendingIndexCache.remove(path);
+        final y = yc.maybeYield();
+        if (y != null) await y;
+
+        final live = pendingRecordCache.peekPoint2(tableUid, pk);
+        if (live == null) continue;
+        // Keep when a newer enqueue replaced this row after the flush snapshot.
+        if (live.walPointer != task.flushedWalByPk[pk]) continue;
+
+        // Only insert needs promote: update already refreshes an existing hot entry
+        // on buffer enqueue; delete already removes it.
+        if (table != null &&
+            allowPromote &&
+            live.operation == BufferOperationType.insert) {
+          allowPromote =
+              tdm.tryPromoteFlushedPendingRecordToHotCache(table, pk, live);
+        }
+
+        pendingRecordCache.removePoint2(tableUid, pk);
+        if (vim != null && vim.hasActivePendingOverlay(tableUid)) {
+          vim.onPendingPkEvictedSync(tableUid, pk);
+        }
+
+        final paths = task.indexPathsByPk[pk];
+        if (paths == null || paths.isEmpty) continue;
+        for (final path in paths) {
+          if (task.gen != _evictGeneration || _dataStore.isClosing) return;
+          final y2 = yc.maybeYield();
+          if (y2 != null) await y2;
+          // Exact leaf only -- length <= groupDepth would prefix-delete whole groups.
+          if (path.length <= indexGroupDepth) continue;
+          pendingIndexCache.remove(path);
+        }
+      }
+    } finally {
+      if (!_dataStore.isClosing &&
+          vim != null &&
+          vim.hasActivePendingOverlay(tableUid)) {
+        await vim.onPendingEvictionFinishedAsync(
+          tableUid,
+          tableStillHasPending: hasPendingWritesForUid(tableUid),
+          yieldController: yc,
+        );
       }
     }
   }

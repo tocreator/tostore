@@ -38,13 +38,11 @@
 
 ## <a id="why-tostore"></a>Neden ToStore'u Seçmelisiniz?
 
-ToStore, AGI çağı ve uç zeka senaryoları için tasarlanmış modern bir veri motorudur. Kendi kendini yönlendiren (Self-Routing) düğüm mimarisi üzerine kurulu olan bu sistem, düğümlere yüksek özerklik ve esnek yatay ölçeklenebilirlik sağlarken performansı veri ölçeğinden mantıksal olarak ayırır — uç ve bulutta tek düğüm, trilyon ölçekli yapılandırılmış tablolar ve vektör / seyrek metin getirmede de 10 milyar+ ölçek için tasarlanmıştır.
+ToStore, AGI çağı için modern bir veri motorudur; birleşik mimariyle yerel, uç ve bulut senaryolarını kapsar. İlişkisel yapılandırılmış veri, anahtar-değer, yoğun vektör, nöral seyrek vektör ve yapılandırılmamış metni bir arada taşır; yerleşik tam metin arama (sözcüksel getirme), vektör arama, nöral seyrek getirme ve çok kipli hibrit getirme (çok yollu getirme füzyonu) sunar. İşlem ve getirme performansı veri ölçeğinden mantıksal olarak ayrılır — sıradan bir uç tek düğüm bile ultra büyük ölçeği taşıyabilir; kapasite disk alanıyla belirlenir.
 
-Çalışma zamanı modellemesi ve engelsiz yürütme yolları, mimari evrimi her zaman çevrimiçi ve iş operasyonlarına tamamen şeffaf tutar — bildirimsel şema değişiklikleri, veri kodlama anahtarı rotasyonu ve büyük ölçekli veri yeniden yapılandırması kesintisiz olarak gerçekleşir. Ajanları ve otomatik işletimi destekler: çalışma zamanında tablo oluşturma, dinamik bellek evrimi ile bunların özerk evrimi ve sürekli yinelemesi — hizmet kesintisi olmadan.
+Çalışma zamanı modellemesi ve engelsiz yürütme yolları mimari evrimi her zaman çevrimiçi tutar: bildirimsel şema değişiklikleri, anahtar rotasyonu ve büyük ölçekli yeniden yapılandırma kesintisiz tamamlanır. Çalışma zamanında tablo oluşturma, dinamik bellek evrimi, otomatik işletim, özerk evrim ve sürekli yinelemeyi destekler — hizmet kesintisi olmadan. ACID işlemleri, karmaşık ilişkisel sorgular (JOIN'ler, basamaklı yabancı anahtarlar), tablo düzeyinde TTL, kapasite tahliyesi (FIFO / LRU), toplama, atomik ifadeler, şifreleme, çoklu alan yalıtımı ve küresel paylaşım, kendi kendine iyileşme ve standartlaştırılmış durum kodu protokolü gibi kurumsal yetenekler sunar; yüksek eşzamanlı iş yükleri, sandbox simülasyonu ve çok kiracılı senaryoların yanı sıra ajanların bellek metabolizması, özne bilişsel yalıtımı, deterministik geri bildirim ve öz-düzeltme ihtiyaçlarına da doğal olarak uyum sağlar.
 
-İlişkisel yapılandırılmış verileri, yoğun vektörleri, nöral seyrek vektörleri ve yapılandırılmamış metni tek motorda birleştirir; yerleşik sözcüksel metin getirme, yoğun vektör getirme, nöral seyrek getirme ve çok yollu getirme füzyonu sunar. Kurumsal düzey yetenekler arasında ACID işlemleri, karmaşık ilişkisel sorgular (JOIN'ler, basamaklı yabancı anahtarlar), tablo düzeyinde TTL, toplama işlemleri ile dağıtık birincil anahtar algoritmaları, atomik ifadeler, şifreleme, çoklu alan yalıtımı ve kendi kendine iyileşen kurtarma yer alır.
-
-Bilgi işlem uç zekaya doğru kaymaya devam ettikçe, cihazlar artık yalnızca "içerik ekranları" değil, yerel üretimden, çevre algılamasından, gerçek zamanlı karar alma ve veri koordinasyonundan sorumlu akıllı düğümlerdir. ToStore, uca büyük veri kümeleri ve karmaşık yerel yapay zeka üretimi için yeterli dağıtık yetenekler sunar. Uç ve bulut düğümleri arasındaki derin akıllı işbirliği, çok modlu etkileşim, uzun vadeli bellek, RAG ve yerel bilgi tabanları, hibrit getirme, uzamsal modelleme, uç özerk işbirliği ve benzer senaryolar için güvenilir bir veri temeli sağlar.
+Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş ajanlar üretime geçtikçe hesaplama cihaza uzanır: terminaller yerel üretim, çevre algılama, gerçek zamanlı karar ve veri işbirliği için akıllı düğümler olur. Geleneksel veritabanları düşük gecikme, yüksek kullanılabilirlik, çevrimdışı öncelik ve çevrimiçi evrimi aynı anda karşılamakta zorlanır. ToStore bunun için doğdu — Self-Routing dağıtık düğüm mimarisi ve birden fazla dağıtık birincil anahtar algoritmasıyla düğümler yüksek özerklikte ve esnek yatay ölçeklenebilir. Yerel bağımsız motor olarak hemen kullanın veya uç–bulut işbirlikli bulut çok düğümlü kümeye evriltin — çok kipli etkileşim, kısa ve uzun vadeli bellek, RAG, yerel bilgi tabanları, uzamsal modelleme ve uç özerk işbirliği için veri temeli.
 
 ## <a id="key-features"></a>Temel Özellikler
 
@@ -66,7 +64,7 @@ Bilgi işlem uç zekaya doğru kaymaya devam ettikçe, cihazlar artık yalnızca
 
 - 🔍 **Yapılandırılmış Sorgular ve Hibrit Getirme**
   - Karmaşık yüklemler, JOIN'ler, toplama işlemleri, tablo düzeyinde TTL ve kapasite temizleme (FIFO / LRU)
-  - Sözcüksel metin, yoğun vektör ve nöral seyrek getirme aynı sorgu zincirinde
+  - Tam metin arama (sözcüksel), yoğun vektör ve nöral seyrek getirme aynı sorgu zincirinde
   - Çok yollu getirme füzyon sıralaması; puanlar ve kanal tanılaması sonuçta döner
 
 - ⚡ **Paralel Yürütme ve Kaynak Planlama**
@@ -89,7 +87,7 @@ Bilgi işlem uç zekaya doğru kaymaya devam ettikçe, cihazlar artık yalnızca
 
 ```yaml
 dependencies:
-  tostore: ^3.6.3
+  tostore: ^3.6.5
 ```
 
 ### For AI Coding Assistants
@@ -740,7 +738,7 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 
 Sözcüksel metin, yoğun vektör ve nöral seyrek getirme aynı sorgu zincirini paylaşır (`matchText` / `matchVector` / `matchSparse`): aynı zincirde yapılandırılmış koşullarla birleştirilebilir veya birden fazla getirme dalı kaynaştırılabilir. Skorlar ve kanal tanıları `QueryResult.retrieval` içinde döner ve `data` satırlarıyla 1:1 hizalanır. Yalnızca birincil anahtar ve skor gerektiğinde `.select(['id'])` (veya PK alan adınız) tercih edin; böylece motor tam satırları yüklemez — aksi halde hibrit getirme eksiksiz kayıtları (büyük embedding’ler dahil) materyalize eder ve verim keskin düşebilir. Filtre veya füzyon olmadan özel ANN için `db.vectorSearch(...)` aynı çekirdek arama yoluyla `List<VectorSearchResult>` (birincil anahtar + skor) döndürür.
 
-**Arama görünürlüğü**: Insert/update başarı döndükten sonra sıradan dizinler, metin dizinleri ve seyrek dizinler hemen aramaya katılır; vektör dizinleri yazma yoluna bağlanarak oluşturulmaz (işlem hızını etkilememek için) ve hemen aranabilir olmaz. Aramaya katılmaları gerektiğinde iş toplu işlemi bitince `await db.flush()` çağırın (isteğe bağlı kolaylık); ancak bundan sonra `matchVector` / `vectorSearch` içinde yer alırlar.
+**Arama görünürlüğü**: Insert/update/delete başarı döndükten sonra sıradan dizinler, metin dizinleri ve seyrek dizinler hemen aranabilir. Vektör arama görünürlüğü `ReadConsistency` ile kontrol edilir (sorgu başına `consistency`, veya genel `DataStoreConfig.defaultVectorReadConsistency`, varsayılan `auto`): düşük frekanslı veya küçük yazmalardan sonra yeni vektörler hemen aranabilir kalır; sürekli yüksek frekanslı veya büyük toplu yazmalar sırasında `auto` arama verimini önceler ve yeni veriler arka plan senkronizasyonu tamamlanınca görünür. Her en son yazmanın hemen aranabilir olması gerekiyorsa `strong`, yalnızca senkronize edilmiş dizin verisini aramak için `eventual` kullanın.
 
 ```dart
 await db.createTables([
@@ -883,6 +881,7 @@ final ann = await db.vectorSearch(
   - `field` / `vector`: hedef alan ve sorgu vektörü
   - `searchDepth`: `>= 1`, varsayılan `50`; daha büyük değerler genellikle recall ve gecikmeyi artırır; yaklaşık en yakın komşu — **garanti recall@K değil**
   - `distanceThreshold`: mesafe üst sınırı
+  - `consistency`: `ReadConsistency` (`auto` / `strong` / `eventual`); atlanırsa → `DataStoreConfig.defaultVectorReadConsistency`
 - Ortak
   - `weight`: çok yollu füzyon ağırlığı; varsayılan `1.0`
   - `minScore`: ilgililik alt sınırı
@@ -1498,6 +1497,8 @@ await for (final record in db.streamQuery('vector_data')
 }
 ```
 
+Çok düğümlü yönetim ToStore Server tarafından üstlenilir.
+
 ## <a id="primary-key-examples"></a>Birincil Anahtar Örnekleri
 
 ToStore, farklı iş senaryoları için birden fazla dağıtılmış birincil anahtar algoritması sağlar:
@@ -1914,6 +1915,7 @@ final plain2 = ToCrypto.decode(cipher2, key: key, aad: aad);
 | **`cacheMemoryBudgetMB`** | (otomatik) | **İnce taneli bellek yönetimi.** Toplam önbellek bütçesi. Motor bunu LRU ıslahını otomatik olarak gerçekleştirmek için kullanır. |
 | **`enableJournal`** | **doğru** | **Çökme durumunda kendi kendini iyileştirme.** Etkinleştirildiğinde, motor, çarpma veya elektrik kesintilerinden sonra otomatik olarak iyileşebilir. |
 | **`defaultRecoveryDurability`** | **`standard`** | **Yanıt anında kurtarma garantisi.** Yazma işlemlerinin sonuç döndürmeden önce sahip olduğu kendi kendini iyileştirme düzeyini tanımlar:<br>• **`standard` (Varsayılan)**: **Yanıt öncesi çökmeye dayanıklı.** Uygulama çökmelerine, istisnalara ve OOM sonlandırmalarına karşı koruma.<br>• **`durable`**: **Yanıt öncesi güç kesintisine dayanıklı.** Yanıttan önce fiziksel depolamaya zorlanır; ani elektrik kesintisinde bile tam kurtarma.<br>• **`async`**: **Maksimum işleme hızı.** Hemen yanıt verir ve arka planda kaydeder; küçük verilerde yanıttan sonra yalnızca birkaç milisaniyelik kayıp penceresi vardır. |
+| **`defaultVectorReadConsistency`** | **`auto`** | **Varsayılan vektör arama tutarlılığı** (`vectorSearch` / `matchVector` üzerinde `consistency` atlandığında):<br>• **`auto` (varsayılan)**: Gecikme ve görünürlüğü dengeler — düşük frekanslı/küçük yazmalardan sonra hemen görünür; sürekli yüksek frekanslı veya büyük toplu yazmalar sırasında arka plan senkronizasyonu bitene kadar arama verimini önceler.<br>• **`strong`**: Her zaman en son yazmaları dahil eder (yoğun yazma yükünde gecikme artabilir).<br>• **`eventual`**: Yalnızca senkronize edilmiş dizin verisini arar; maksimum kararlı verim. |
 | **`persistRecoveryOnCommit`** | **doğru** | **Güçlü dayanıklılık garantisi.** Doğru olduğunda, taahhüt edilen işlemler fiziksel depolamayla senkronize edilir. Yanlış olduğunda, temizleme işlemi daha iyi hız için arka planda eşzamansız olarak yapılır; aşırı çökmelerde çok küçük miktarda veri kaybı riski vardır. |
 | **`ttlCleanupIntervalMs`** | **300000** | **Genel TTL yoklaması.** Motor boşta değilken süresi dolmuş verileri taramak için arka plan aralığı. Daha düşük değerler, süresi dolmuş verileri daha çabuk siler ancak daha fazla masrafa neden olur. |
 | **`kvCapacityConfig`** | **null** | **Alan KV kapasitesi.** Alan anahtarları için FIFO/LRU sınırı; `sourceField` ayarlamayın. Bkz. [Kapasite temizleme](#capacity-eviction). |

@@ -1,12 +1,14 @@
 # ToStore
 
-> Distributed data engine (tables + KV + dense/sparse vectors + text): online schema evolution, hybrid retrieval (lexical / dense / neural sparse), ACID transactions, multi-space isolation, and encryption — for apps, servers, and Agents.
+> Modern unified data engine for the AGI era covering local, edge, and cloud scenarios (Dart & Flutter: Android, iOS, macOS, Windows, Linux, Web, and Server). Unifies relational structured tables, key-value (KV), dense vectors (ANN), neural sparse vectors, and unstructured text with built-in full-text (lexical / BM25), vector, neural sparse, and multimodal hybrid retrieval (multi-way recall fusion).
 
-Import: `package:tostore/tostore.dart`. Prefer `ToStore.open` / `ToStore.memory`. Full AI coding rules live in the complete corpus below.
+Import: `package:tostore/tostore.dart` (pure Dart package, no native binary bundling required). Prefer `ToStore.open` / `ToStore.memory`.
+
+Core capabilities: scale-decoupled disk-bounded storage (~35 ms cold start), runtime dynamic modeling & online autonomous evolution (declarative schema changes, key rotation, massive data refactoring without downtime), Self-Routing distributed node architecture & distributed primary keys, ACID transactions, JOINs, cascading foreign keys, table-level TTL, FIFO/LRU capacity eviction, aggregations, atomic expressions, reactive (`watch`) & streaming queries, sync memory probe (`peek`), multi-space isolation with global sharing, ChaCha20-Poly1305 / AES-256-GCM encryption, crash self-healing, and standardized `ResultStatus` protocol. Full AI coding rules live in the complete corpus below.
 
 ## Docs
 
-- [Complete AI Programming Spec (llms-full)](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt): Self-contained API rules, checklists, and anti-patterns for coding agents and training
+- [Complete AI Programming Spec (llms-full)](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt): Self-contained architecture overview, full capability matrix, API rules, checklists, and anti-patterns for coding agents and training
 - [AI modules (source)](https://github.com/tocreator/tostore/tree/main/doc/ai/modules): Maintainable topic modules that generate llms-full
 - [Human README](https://raw.githubusercontent.com/tocreator/tostore/main/README.md): Tutorials and examples for people
 - [ResultStatus Specification](https://raw.githubusercontent.com/tocreator/tostore/main/doc/result_status_specification.md): Status codes for Agents and automated ops

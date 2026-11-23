@@ -31,6 +31,7 @@ import 'src/model/db_startup_stage.dart';
 import 'src/model/flush_mode.dart';
 import 'src/model/migration_task.dart';
 import 'src/model/query_result.dart';
+import 'src/model/read_consistency.dart';
 import 'src/model/result_status.dart';
 import 'src/model/result_type.dart';
 import 'src/model/space_info.dart';
@@ -59,6 +60,7 @@ export 'src/model/migration_task.dart';
 export 'src/model/migration_write_mode.dart';
 export 'src/model/query_aggregation.dart';
 export 'src/model/query_result.dart';
+export 'src/model/read_consistency.dart';
 export 'src/model/result_status.dart';
 export 'src/model/result_type.dart';
 export 'src/model/schema_update_result.dart';
@@ -519,6 +521,9 @@ class ToStore implements DataStoreInterface {
   /// [distanceThreshold] Maximum distance for results to be included.
   /// [minScore] Minimum normalized relevance score (`[0,1]`);
   /// candidates below it are dropped (same semantics as [QueryBuilder.matchVector]).
+  /// [consistency] Read consistency strategy for balancing latency and
+  /// immediate visibility of newly written data. When null, uses
+  /// [DataStoreConfig.defaultVectorReadConsistency] (default: [ReadConsistency.auto]).
   /// Returns a list of [VectorSearchResult] sorted by similarity.
   ///
   /// Example:
@@ -547,6 +552,8 @@ class ToStore implements DataStoreInterface {
   /// [distanceThreshold] 距离阈值，超过此值的记录将被过滤。
   /// [minScore] 归一化相关度评分下限（`[0,1]`）；低于阈值的候选会被裁剪
   /// （与 [QueryBuilder.matchVector] 语义相同）。
+  /// [consistency] 检索一致性策略，用于平衡检索延迟与新写入数据的立即可见性。
+  /// 未传时使用 [DataStoreConfig.defaultVectorReadConsistency]（默认 [ReadConsistency.auto]）。
   /// 返回按相似度排序的 [VectorSearchResult] 列表。
   @override
   Future<List<VectorSearchResult>> vectorSearch(
@@ -557,6 +564,7 @@ class ToStore implements DataStoreInterface {
     int? searchDepth,
     double? distanceThreshold,
     double? minScore,
+    ReadConsistency? consistency,
   }) {
     _checkSystemTableAccess(
         tableName, 'cannot be searched manually', 'ToStore.vectorSearch');
@@ -568,6 +576,7 @@ class ToStore implements DataStoreInterface {
       searchDepth: searchDepth,
       distanceThreshold: distanceThreshold,
       minScore: minScore,
+      consistency: consistency,
     );
   }
 

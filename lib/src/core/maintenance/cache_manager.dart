@@ -99,7 +99,15 @@ final class CacheManager {
 
     mm.registerCacheEvictionCallback(MemoryQuotaType.vectorIndex, (
         {int? oneShotNeedFreeMB}) async {
-      if (isMemoryMode) return;
+      if (isMemoryMode) {
+        // Memory mode keeps durable backing stores, but derived pending
+        // overlays are rebuildable from BufferTreeStore and remain evictable
+        // under memory pressure.
+        _dataStore.vectorIndexManager?.evictPendingOverlaysUnderPressure(
+          force: mm.status == ResourceStatus.critical,
+        );
+        return;
+      }
       final ratio = mm.getEvictionRatio(MemoryQuotaType.vectorIndex,
           oneShotNeedFreeMB: oneShotNeedFreeMB);
       try {

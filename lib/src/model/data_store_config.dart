@@ -4,6 +4,7 @@ import '../handler/logger.dart';
 import '../handler/platform_handler.dart';
 import 'encoder_config.dart';
 import 'migration_config.dart';
+import 'read_consistency.dart';
 import 'table_schema.dart';
 
 /// data store config
@@ -91,6 +92,12 @@ class DataStoreConfig {
   ///
   /// This allocation is lazy and zero-cost when no vector operations are performed.
   final double? vectorCacheBudgetRatio;
+
+  /// Default read consistency strategy for vector search queries when not
+  /// explicitly specified per query.
+  ///
+  /// Defaults to [ReadConsistency.auto].
+  final ReadConsistency defaultVectorReadConsistency;
 
   /// Log segment file size in bytes.
   /// Defaults to a fraction of the main data partition size.
@@ -185,6 +192,7 @@ class DataStoreConfig {
     this.enablePrewarmCache,
     this.prewarmThresholdMB,
     this.vectorCacheBudgetRatio,
+    required this.defaultVectorReadConsistency,
     required this.maxLogPartitionFileSize,
     required this.logPartitionCycle,
     required this.enableJournal,
@@ -229,6 +237,7 @@ class DataStoreConfig {
     bool? enablePrewarmCache,
     int? prewarmThresholdMB,
     double? vectorCacheBudgetRatio,
+    ReadConsistency defaultVectorReadConsistency = ReadConsistency.auto,
     int? maxLogPartitionFileSize,
     int logPartitionCycle = 900000,
     bool? enableJournal,
@@ -283,6 +292,7 @@ class DataStoreConfig {
       enablePrewarmCache: enablePrewarmCache,
       prewarmThresholdMB: prewarmThresholdMB,
       vectorCacheBudgetRatio: vectorCacheBudgetRatio,
+      defaultVectorReadConsistency: defaultVectorReadConsistency,
       maxLogPartitionFileSize: resolvedMaxLogPartition,
       logPartitionCycle: logPartitionCycle,
       enableJournal: enableJournal ?? !PlatformHandler.isWeb,
@@ -585,6 +595,28 @@ class DataStoreConfig {
       }
     }
 
+    // Parse default vector read consistency
+    ReadConsistency parsedDefaultVectorReadConsistency = ReadConsistency.auto;
+    final dynVectorConsistency = json['defaultVectorReadConsistency'];
+    if (dynVectorConsistency is String) {
+      switch (dynVectorConsistency.toLowerCase()) {
+        case 'auto':
+          parsedDefaultVectorReadConsistency = ReadConsistency.auto;
+          break;
+        case 'strong':
+          parsedDefaultVectorReadConsistency = ReadConsistency.strong;
+          break;
+        case 'eventual':
+          parsedDefaultVectorReadConsistency = ReadConsistency.eventual;
+          break;
+      }
+    } else if (dynVectorConsistency is int &&
+        dynVectorConsistency >= 0 &&
+        dynVectorConsistency < ReadConsistency.values.length) {
+      parsedDefaultVectorReadConsistency =
+          ReadConsistency.values[dynVectorConsistency];
+    }
+
     // Parse encryption config if present
     EncryptionConfig? parsedEncryptionConfig;
     if (json['encryptionConfig'] != null) {
@@ -636,6 +668,7 @@ class DataStoreConfig {
       prewarmThresholdMB: json['prewarmThresholdMB'] as int?,
       vectorCacheBudgetRatio:
           (json['vectorCacheBudgetRatio'] as num?)?.toDouble(),
+      defaultVectorReadConsistency: parsedDefaultVectorReadConsistency,
       maxLogPartitionFileSize: json['maxLogPartitionFileSize'] as int?,
       logPartitionCycle: json['logPartitionCycle'] as int? ?? 900000,
       enableJournal: json['enableJournal'] as bool? ?? !PlatformHandler.isWeb,
@@ -698,6 +731,7 @@ class DataStoreConfig {
       'prewarmThresholdMB': prewarmThresholdMB,
       if (vectorCacheBudgetRatio != null)
         'vectorCacheBudgetRatio': vectorCacheBudgetRatio,
+      'defaultVectorReadConsistency': defaultVectorReadConsistency.name,
       'maxLogPartitionFileSize': maxLogPartitionFileSize,
       'logPartitionCycle': logPartitionCycle,
       'enableJournal': enableJournal,
@@ -744,6 +778,7 @@ class DataStoreConfig {
     bool? enablePrewarmCache,
     int? prewarmThresholdMB,
     double? vectorCacheBudgetRatio,
+    ReadConsistency? defaultVectorReadConsistency,
     int? maxLogPartitionFileSize,
     int? logPartitionCycle,
     bool? enableJournal,
@@ -786,6 +821,8 @@ class DataStoreConfig {
       prewarmThresholdMB: prewarmThresholdMB ?? this.prewarmThresholdMB,
       vectorCacheBudgetRatio:
           vectorCacheBudgetRatio ?? this.vectorCacheBudgetRatio,
+      defaultVectorReadConsistency:
+          defaultVectorReadConsistency ?? this.defaultVectorReadConsistency,
       maxLogPartitionFileSize:
           maxLogPartitionFileSize ?? this.maxLogPartitionFileSize,
       logPartitionCycle: logPartitionCycle ?? this.logPartitionCycle,

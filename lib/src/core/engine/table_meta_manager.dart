@@ -347,6 +347,12 @@ class TableMetaManager {
   /// vector table schema is cached after open.
   bool get hasAnyVectorIndex => _tablesWithVectorIndex.isNotEmpty;
 
+  /// O(1) gate: whether [tableUid] currently has a cached vector index.
+  @pragma('vm:prefer-inline')
+  bool hasVectorIndexForUid(TableUid tableUid) =>
+      _tablesWithVectorIndex.isNotEmpty &&
+      _tablesWithVectorIndex.contains(tableUid);
+
   /// Whether any of [tableUids] has a vector index (O(n) set lookups).
   bool anyOfTablesHasVectorIndex(Iterable<TableUid> tableUids) {
     if (_tablesWithVectorIndex.isEmpty) return false;

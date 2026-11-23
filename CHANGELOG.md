@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 3.6.5
+
+### Added
+- Added `ReadConsistency` (`auto` / `strong` / `eventual`) to control whether newly written vectors are searchable before background sync completes. Configure per query via `consistency` on `vectorSearch` / `matchVector` / `orMatchVector`, or set the instance default with `DataStoreConfig.defaultVectorReadConsistency` (default `auto`).
+
 ## 3.6.3
 
 ### Added

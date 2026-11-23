@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository or generating ToStore 
 
 ## Package
 
-- ToStore — distributed data engine (tables, KV, vectors, spaces, encryption, transactions).
+- ToStore — data engine (tables, KV, vectors, spaces, encryption, transactions).
 - Import: `package:tostore/tostore.dart`
 - Human tutorials: `README.md`
 - **AI programming corpus (complete):** `llms-full.txt` (generated from `doc/ai/modules/`)

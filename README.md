@@ -38,13 +38,11 @@
 
 ## Why Choose ToStore?
 
-ToStore is a modern data engine designed for the AGI era and edge intelligence scenarios. Built on a Self-Routing node architecture, it gives nodes high autonomy and elastic horizontal scalability while logically decoupling performance from data scale—edge and cloud single-node deployments are designed for trillion-scale structured tables, with vector and sparse-text retrieval also targeting 10B+ scale.
+ToStore is a modern data engine for the AGI era, covering local, edge, and cloud scenarios with a unified architecture. It unifies relational structured data, key-value, dense vectors, neural sparse vectors, and unstructured text; with built-in full-text search (lexical retrieval), vector search, neural sparse retrieval, and multimodal hybrid retrieval (multi-way recall fusion). Under the hood, operation and retrieval performance are logically decoupled from data scale—even an ordinary edge single machine can sustain ultra-large datasets, with capacity bounded by available disk storage.
 
-Runtime modeling and non-blocking execution paths keep architecture evolution always online and fully transparent to business operations—declarative schema changes, data encoding key rotation, and massive data refactoring all happen seamlessly online. It supports Agents and automated O&M with runtime table creation, dynamic memory evolution, and their autonomous evolution and continuous iteration—without interrupting service.
+Runtime modeling and non-blocking execution paths keep architecture evolution always online: declarative schema changes, key rotation, and massive data refactoring complete seamlessly without downtime. It supports runtime table creation, dynamic memory evolution, and automated O&M, autonomous evolution, and continuous iteration—without interrupting service. Enterprise-grade capabilities include ACID transactions, complex relational queries (JOINs, cascading foreign keys), table-level TTL, capacity eviction (FIFO / LRU), aggregations, atomic expressions, encryption, multi-space isolation with global sharing, self-healing recovery, and a standardized status-code protocol—serving high-concurrency workloads, sandbox simulation, and multi-tenant scenarios, while naturally fitting agents' needs for memory metabolism, subject cognitive isolation, deterministic feedback, and self-correction.
 
-It unifies relational structured data, dense vectors, neural sparse vectors, and unstructured text in one engine, with built-in lexical text retrieval, dense vector retrieval, neural sparse retrieval, and multi-way recall fusion. Enterprise-grade capabilities include ACID transactions, complex relational queries (JOINs, cascading foreign keys), table-level TTL, capacity eviction (FIFO / LRU), aggregations, as well as distributed primary key algorithms, atomic expressions, encryption, multi-space isolation, and self-healing recovery.
-
-As computing continues shifting toward edge intelligence, devices are no longer just "content displays". They are intelligent nodes responsible for local generation, environmental awareness, real-time decision-making, and coordinated data flows. ToStore gives the edge distributed capabilities strong enough for massive datasets and complex local AI generation. Deep intelligent collaboration between edge and cloud nodes provides a reliable data foundation for multi-modal interaction, long-term memory, RAG and local knowledge bases, hybrid retrieval, spatial modeling, edge autonomous collaboration, and similar scenarios.
+As immersive open worlds, mixed reality, and always-on companion agents move into production, computing extends to the device edge: terminals become intelligent nodes for local generation, environmental awareness, real-time decisions, and data collaboration. Traditional databases struggle to satisfy low latency, high availability, offline-first, and online evolution at once. ToStore was built for this—with a built-in Self-Routing distributed node architecture and multiple distributed primary-key algorithms, nodes are highly autonomous and elastically horizontally scalable. Use it as a local standalone engine out of the box, or evolve into a cloud multi-node cluster with edge–cloud collaboration—providing a data foundation for multimodal interaction, short- and long-term memory, RAG, local knowledge bases, spatial modeling, and edge autonomous collaboration.
 
 ## Key Features
 
@@ -66,7 +64,7 @@ As computing continues shifting toward edge intelligence, devices are no longer 
 
 - 🔍 **Structured Queries & Hybrid Retrieval**
   - Complex predicates, JOINs, aggregations, table-level TTL, and capacity eviction (FIFO / LRU)
-  - Lexical text, dense vector, and neural sparse retrieval on one query chain
+  - Full-text search (lexical), dense vector, and neural sparse retrieval on one query chain
   - Multi-way recall fusion ranking, with scores and channel diagnostics on the result
 
 - ⚡ **Parallel Execution & Resource Scheduling**
@@ -89,7 +87,7 @@ Add `tostore` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  tostore: ^3.6.3
+  tostore: ^3.6.5
 ```
 
 ### For AI Coding Assistants
@@ -742,7 +740,7 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 
 Lexical text, dense vector, and neural sparse retrieval share one query chain (`matchText` / `matchVector` / `matchSparse`): combine them with structured predicates on the same chain, or fuse multiple recall branches. Scores and channel diagnostics are returned in `QueryResult.retrieval`, aligned 1:1 with `data` records. When you only need primary keys and scores, prefer `.select(['id'])` (or your PK field name) so the engine skips hydrating full table records — otherwise hybrid retrieval materializes complete records (including large embeddings) and throughput can drop sharply. For dedicated ANN without filters or fusion, `db.vectorSearch(...)` returns `List<VectorSearchResult>` (primary key + score) with the same core search path.
 
-**Search visibility**: After insert/update returns success, regular indexes, text indexes, and sparse indexes are immediately searchable; vector indexes are not built on the write path (to avoid hurting throughput) and are not searchable right away. When you need them in retrieval, call `await db.flush()` after your business batch (optional convenience); only then do they participate in `matchVector` / `vectorSearch`.
+**Search visibility**: After insert/update/delete returns success, regular indexes, text indexes, and sparse indexes are immediately searchable. Vector search visibility is controlled by `ReadConsistency` (per-query `consistency`, or globally via `DataStoreConfig.defaultVectorReadConsistency`, default `auto`): after low-frequency or small writes, new vectors stay immediately searchable; during sustained high-frequency or large batch writes, `auto` prioritizes search throughput and new vectors become visible once background synchronization completes. Use `strong` when every latest write must be searchable immediately, or `eventual` when you only want synchronized index data.
 
 ```dart
 await db.createTables([
@@ -885,6 +883,7 @@ final ann = await db.vectorSearch(
   - `field` / `vector`: target field and query vector
   - `searchDepth`: `>= 1`, default `50`; larger values usually raise recall and latency; approximate nearest neighbor — **not** a guaranteed recall@K
   - `distanceThreshold`: distance ceiling
+  - `consistency`: `ReadConsistency` (`auto` / `strong` / `eventual`); omit → `DataStoreConfig.defaultVectorReadConsistency`
 - Shared
   - `weight`: multi-way fusion weight; default `1.0`
   - `minScore`: relevance floor
@@ -1500,6 +1499,8 @@ await for (final record in db.streamQuery('vector_data')
 }
 ```
 
+Multi-node management is handled by ToStore Server.
+
 ## Primary Key Examples
 
 ToStore provides multiple distributed primary key algorithms for different business scenarios:
@@ -1920,6 +1921,7 @@ final plain2 = ToCrypto.decode(cipher2, key: key, aad: aad);
 | **`cacheMemoryBudgetMB`** | (auto) | **Fine-grained memory management.** Total cache memory budget. The engine uses it to drive LRU reclamation automatically. |
 | **`enableJournal`** | **true** | **Crash self-healing.** When enabled, the engine can recover automatically after crashes or power failures. |
 | **`defaultRecoveryDurability`** | **`standard`** | **Recovery guarantee on write response.** Defines the self-healing recovery level before write operations return results:<br>• **`standard` (default)**: **Crash-safe before response.** Guarantees self-healing recovery against app crashes, uncaught exceptions, and process kills (OOM).<br>• **`durable`**: **Power-loss safe before response.** Forced to physical storage before returning; guarantees full self-healing recovery even under sudden power loss.<br>• **`async`**: **Maximum throughput.** Returns immediately and saves in background; after returning, on small writes, typically leaves a brief few-millisecond window before reaching persistent storage. |
+| **`defaultVectorReadConsistency`** | **`auto`** | **Default vector search consistency** when `consistency` is omitted on `vectorSearch` / `matchVector`:<br>• **`auto` (default)**: Balances latency and visibility — immediate after low-frequency/small writes; during sustained high-frequency or large batch writes, prioritizes search throughput until background sync completes.<br>• **`strong`**: Always include the latest writes (may add latency under heavy write load).<br>• **`eventual`**: Search only synchronized index data for maximum stable throughput. |
 | **`persistRecoveryOnCommit`** | **true** | **Strong durability guarantee.** When true, committed transactions are synced to physical storage. When false, flushing is done asynchronously in the background for better speed, with a small risk of losing a tiny amount of data in extreme crashes. |
 | **`ttlCleanupIntervalMs`** | **300000** | **Global TTL polling.** The background interval for scanning expired data when the engine is not idle. Lower values delete expired data sooner but cost more overhead. |
 | **`kvCapacityConfig`** | **null** | **Space KV capacity.** FIFO/LRU limit for space-scoped keys; do not set `sourceField`. See [Capacity Eviction](#capacity-eviction). |

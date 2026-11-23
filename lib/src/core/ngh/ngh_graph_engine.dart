@@ -180,6 +180,13 @@ final class SlotCandidateHeap {
     minScore = -1e9;
   }
 
+  /// Clear all slot references so evicted leaf slots can be GC'd immediately.
+  void releaseReferences() {
+    slots.fillRange(0, slots.length, null);
+    size = 0;
+    minScore = -1e9;
+  }
+
   @pragma('vm:prefer-inline')
   void push(NghLeafSlot slot, double score) {
     if (size >= capacity) {
@@ -242,6 +249,13 @@ final class BranchMinHeap {
 
   @pragma('vm:prefer-inline')
   void clear() {
+    size = 0;
+    minScore = -1e9;
+  }
+
+  /// Clear all branch entry references so evicted nav pages can be GC'd.
+  void releaseReferences() {
+    entries.fillRange(0, entries.length, null);
     size = 0;
     minScore = -1e9;
   }
@@ -597,6 +611,77 @@ class NghGraphEngine {
   /// size nav pages for [NghPageSizer.targetL0RootTableCapacity] (~32KB);
   /// legacy 16KB stays ~79.
   static const int _targetL0Roots = NghPageSizer.targetL0RootTableCapacity;
+
+  /// Shared Centroid B+Tree policy/algorithm entry points (single source of
+  /// truth reused by [NghPendingOverlayIndex] so pending overlay and durable
+  /// NGH stay 100% aligned on routing, splits, dual-homing, and probe budgets).
+  static const int targetL0Roots = _targetL0Roots;
+  static const int bootstrapMinVectors = _bootstrapMinVectors;
+  static double boundaryDualRatioFor(int dimensions) =>
+      _boundaryDualRatioFor(dimensions);
+  static double l0TwinCosineFor(int dimensions) => _l0TwinCosineFor(dimensions);
+  static double l0FarSpawnThreshold(int numRoots, {required int maxRoots}) =>
+      _l0FarSpawnThreshold(numRoots, maxRoots: maxRoots);
+  static int initialL0RootCount(int sampleCount) =>
+      _initialL0RootCount(sampleCount);
+  static int navBeamTake({
+    required int beamWidth,
+    required List<({NghPageId child, double score})> midScored,
+  }) =>
+      _navBeamTake(beamWidth: beamWidth, midScored: midScored);
+  static Float32List extractLow48(Float32List full) => _extractLow48(full);
+  static void extractLow48Into(
+    Float32List full,
+    Float32List out, {
+    Float32x4List? fullSimd,
+    Float32x4List? outSimd,
+  }) =>
+      _extractLow48Into(full, out, fullSimd: fullSimd, outSimd: outSimd);
+  static ({int wantRoots, int wantLeaves, int candSlots, int beamWidth})
+      resolveCentroidBTreeProbePlan({
+    required int totalVectors,
+    required int topK,
+    required int dimensions,
+    int leafPageSize = 16384,
+    int leafPageCount = 0,
+    int? searchDepth,
+  }) =>
+          _resolveCentroidBTreeProbePlan(
+            totalVectors: totalVectors,
+            topK: topK,
+            dimensions: dimensions,
+            leafPageSize: leafPageSize,
+            leafPageCount: leafPageCount,
+            searchDepth: searchDepth,
+          );
+  static List<Float32List> kMeansInit48({
+    required List<Float32List> samples,
+    required int k,
+    int iterations = 6,
+  }) =>
+      _kMeansInit48(samples: samples, k: k, iterations: iterations);
+  static Float32List mean48BranchEntries(List<CentroidBranchEntry> entries) =>
+      _mean48BranchEntries(entries);
+  static int branchEntriesWeight(List<CentroidBranchEntry> entries) =>
+      _branchEntriesWeight(entries);
+  static (
+    List<CentroidBranchEntry>,
+    List<CentroidBranchEntry>
+  ) splitBranchEntriesBalanced(List<CentroidBranchEntry> entries) =>
+      _splitBranchEntriesBalanced(entries);
+  static CentroidBranchEntry summaryEntryForChild({
+    required NghPageId childPageId,
+    required NghNavBTreePage childPage,
+    required int fallbackCentroidId,
+  }) =>
+      _summaryEntryForChild(
+        childPageId: childPageId,
+        childPage: childPage,
+        fallbackCentroidId: fallbackCentroidId,
+      );
+  static Float32List normalize48Mean(Float32List v) => _normalize48Mean(v);
+  static double dot48Flat(Float32List a, int ao, Float32List b, int bo) =>
+      _dot48Flat(a, ao, b, bo);
 
   /// L0 / mid / leaf boundary multi-assign ratio (48-D IP).
   ///
@@ -1566,7 +1651,7 @@ class NghGraphEngine {
     return total;
   }
 
-  Float32List _mean48BranchEntries(List<CentroidBranchEntry> entries) {
+  static Float32List _mean48BranchEntries(List<CentroidBranchEntry> entries) {
     final out = Float32List(48);
     if (entries.isEmpty) return out;
     var wSum = 0;
@@ -1585,7 +1670,7 @@ class NghGraphEngine {
     return out;
   }
 
-  int _branchEntriesWeight(List<CentroidBranchEntry> entries) {
+  static int _branchEntriesWeight(List<CentroidBranchEntry> entries) {
     var w = 0;
     for (final e in entries) {
       w += max(1, e.childWeight);
@@ -1596,7 +1681,7 @@ class NghGraphEngine {
   /// 2-pass far-pair projection split + weight-balanced cut.
   /// Pass1: farthest from weighted mean → A; Pass2: farthest from A → B.
   /// Axis A−B minimizes mid-boundary overlap vs seedA=entries[0].
-  (List<CentroidBranchEntry>, List<CentroidBranchEntry>)
+  static (List<CentroidBranchEntry>, List<CentroidBranchEntry>)
       _splitBranchEntriesBalanced(
     List<CentroidBranchEntry> entries,
   ) {
@@ -1688,7 +1773,7 @@ class NghGraphEngine {
     return (left, right);
   }
 
-  CentroidBranchEntry _summaryEntryForChild({
+  static CentroidBranchEntry _summaryEntryForChild({
     required NghPageId childPageId,
     required NghNavBTreePage childPage,
     required int fallbackCentroidId,
@@ -2374,7 +2459,7 @@ class NghGraphEngine {
     }
   }
 
-  List<Float32List> _kMeansInit48({
+  static List<Float32List> _kMeansInit48({
     required List<Float32List> samples,
     required int k,
     int iterations = 6,
@@ -2711,6 +2796,7 @@ class NghGraphEngine {
     double? distanceThreshold,
     bool queryAlreadyNormalized = false,
     Set<String>? pendingDeletePks,
+    bool Function(String pk)? excludePk,
   }) {
     final scratch = _acquireSearchScratch(meta.dimensions);
     try {
@@ -2726,6 +2812,7 @@ class NghGraphEngine {
         distanceThreshold: distanceThreshold,
         queryAlreadyNormalized: queryAlreadyNormalized,
         pendingDeletePks: pendingDeletePks,
+        excludePk: excludePk,
         allowHydrate: true,
       );
       if (hot.sync != null) {
@@ -2764,6 +2851,7 @@ class NghGraphEngine {
     double? distanceThreshold,
     bool queryAlreadyNormalized = false,
     Set<String>? pendingDeletePks,
+    bool Function(String pk)? excludePk,
     bool allowHydrate = false,
   }) {
     final isCosine = meta.distanceMetric == VectorDistanceMetric.cosine;
@@ -3117,6 +3205,7 @@ class NghGraphEngine {
             isIP: isIP,
             distanceThreshold: distanceThreshold,
             pendingDeletePks: pendingDeletePks,
+            excludePk: excludePk,
           );
         }(),
       );
@@ -3190,6 +3279,7 @@ class NghGraphEngine {
           isIP: isIP,
           distanceThreshold: distanceThreshold,
           pendingDeletePks: pendingDeletePks,
+          excludePk: excludePk,
         ),
       );
     }
@@ -3219,6 +3309,7 @@ class NghGraphEngine {
         isIP: isIP,
         distanceThreshold: distanceThreshold,
         pendingDeletePks: pendingDeletePks,
+        excludePk: excludePk,
         calibration: VectorScoreCalibrator.forQuery(
           meta.dimensions,
           meta.totalVectors,
@@ -3257,6 +3348,7 @@ class NghGraphEngine {
     required bool isIP,
     double? distanceThreshold,
     Set<String>? pendingDeletePks,
+    bool Function(String pk)? excludePk,
   }) async {
     final pickIds = <NghPageId>[
       for (int l = 0; l < leavesToPick; l++)
@@ -3300,6 +3392,7 @@ class NghGraphEngine {
       isIP: isIP,
       distanceThreshold: distanceThreshold,
       pendingDeletePks: pendingDeletePks,
+      excludePk: excludePk,
       calibration: VectorScoreCalibrator.forQuery(
         meta.dimensions,
         meta.totalVectors,
@@ -3334,6 +3427,7 @@ class NghGraphEngine {
     required VectorScoreCalibration calibration,
     double? distanceThreshold,
     Set<String>? pendingDeletePks,
+    bool Function(String pk)? excludePk,
   }) {
     scratch.slotHeap.reset(planCandSlots);
     var qSquaredNorm = 0.0;
@@ -3553,6 +3647,9 @@ class NghGraphEngine {
       final slot = scratch.slotHeap.slots[i]!;
       if ((slot.flags & NghLeafSlot.flagDeleted) != 0) continue;
       if (hasPending && pendingDeletePks.contains(slot.primaryKey)) {
+        continue;
+      }
+      if (excludePk != null && excludePk(slot.primaryKey)) {
         continue;
       }
 
@@ -5813,6 +5910,7 @@ class NghGraphEngine {
     double? distanceThreshold,
     bool queryAlreadyNormalized = false,
     Set<String>? pendingDeletePks,
+    bool Function(String pk)? excludePk,
   }) {
     if (meta.totalVectors == 0) return const [];
     final cached = _btreeStates[_cacheKey(table.tableUid, indexUid)];
@@ -5831,6 +5929,7 @@ class NghGraphEngine {
         distanceThreshold: distanceThreshold,
         queryAlreadyNormalized: queryAlreadyNormalized,
         pendingDeletePks: pendingDeletePks,
+        excludePk: excludePk,
         allowHydrate: false,
       ).sync;
     } finally {
@@ -5855,6 +5954,7 @@ class NghGraphEngine {
     double? distanceThreshold,
     bool queryAlreadyNormalized = false,
     Set<String>? pendingDeletePks,
+    bool Function(String pk)? excludePk,
   }) {
     if (meta.totalVectors == 0) {
       return Future<List<NghSearchResult>>.value(const []);
@@ -5874,6 +5974,7 @@ class NghGraphEngine {
         distanceThreshold: distanceThreshold,
         queryAlreadyNormalized: queryAlreadyNormalized,
         pendingDeletePks: pendingDeletePks,
+        excludePk: excludePk,
       );
     }
     return _searchCentroidBTreeLoad(
@@ -5886,6 +5987,7 @@ class NghGraphEngine {
       distanceThreshold: distanceThreshold,
       queryAlreadyNormalized: queryAlreadyNormalized,
       pendingDeletePks: pendingDeletePks,
+      excludePk: excludePk,
     );
   }
 
@@ -5899,6 +6001,7 @@ class NghGraphEngine {
     double? distanceThreshold,
     bool queryAlreadyNormalized = false,
     Set<String>? pendingDeletePks,
+    bool Function(String pk)? excludePk,
   }) async {
     final btreeState = await _getOrLoadBTreeState(table, indexUid, meta);
     if (btreeState == null || btreeState.numRootCentroids <= 0) {
@@ -5915,6 +6018,7 @@ class NghGraphEngine {
       distanceThreshold: distanceThreshold,
       queryAlreadyNormalized: queryAlreadyNormalized,
       pendingDeletePks: pendingDeletePks,
+      excludePk: excludePk,
     );
   }
 
@@ -5951,7 +6055,7 @@ class NghGraphEngine {
 
   Uint8List _pkMapKey(String pk) => MemComparableKey.encodeTextLex(pk);
 
-  Float32List _normalize48Mean(Float32List v) {
+  static Float32List _normalize48Mean(Float32List v) {
     var nSq = 0.0;
     for (int d = 0; d < 48; d++) {
       nSq += v[d] * v[d];

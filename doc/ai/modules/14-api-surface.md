@@ -59,7 +59,7 @@ import 'package:tostore/tostore.dart';
 | `batchInsert(String, List, {allowPartialErrors, returnResultDetails})` | `Future<DbResult>` |
 | `batchUpsert(...)` | `Future<DbResult>` |
 | `batchUpdate(...)` | `Future<DbResult>` |
-| `vectorSearch(String, {fieldName, queryVector, topK, searchDepth, distanceThreshold, minScore})` | `Future<List<VectorSearchResult>>` |
+| `vectorSearch(String, {fieldName, queryVector, topK, searchDepth, distanceThreshold, minScore, consistency})` | `Future<List<VectorSearchResult>>` |
 
 ### Instance — KV
 
@@ -133,6 +133,7 @@ Agents MAY import these via `package:tostore/tostore.dart`:
 | `migration_write_mode.dart` | `MigrationWriteMode` |
 | `query_aggregation.dart` | `QueryAggregationType`, `QueryAggregation`, `Agg`, … |
 | `query_result.dart` | `QueryResult`, `VectorSearchResult`, `RetrievalChannel`, `RetrievalFusionMethod`, `RetrievalEntry`, `RetrievalContext` |
+| `read_consistency.dart` | `ReadConsistency` (`auto`, `strong`, `eventual`) |
 | `result_status.dart` | `ResultStatus`, `SuccessStatus`, `ConstraintStatus`, `SchemaValidationStatus`, `InvalidArgumentStatus`, `TransactionOperationStatus`, `GeneralStatus` |
 | `result_type.dart` | `ResultType` |
 | `schema_update_result.dart` | `SchemaUpdateResult` |

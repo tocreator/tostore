@@ -187,6 +187,10 @@ class DatabaseTester {
           'test': _testVectorCrudFlushAndSearch,
         },
         {
+          'name': 'Vector ReadConsistency Visibility',
+          'test': _testVectorReadConsistency,
+        },
+        {
           'name': 'Vector Score Calibration & Filters',
           'test': _testVectorScoreAndFilters,
         },
@@ -4475,9 +4479,8 @@ class DatabaseTester {
 
   /// Vector ANN: insert/update/delete + flush visibility + hot-path stability.
   ///
-  /// Durable vector indexes are applied in the flush pipeline - pre-flush ANN
-  /// must not see new vectors. Post-flush searches are queried twice to catch
-  /// stale hot-cache / ghost-delete bugs (same pattern as row-cache tests).
+  /// Pre-flush visibility of new vectors uses [ReadConsistency.strong];
+  /// default/auto/eventual behavior is covered by [_testVectorReadConsistency].
   Future<bool> _testVectorCrudFlushAndSearch() async {
     log.add('--- Testing: Vector Index CRUD & Flush Visibility ---',
         LogLevel.debug);
@@ -4510,19 +4513,25 @@ class DatabaseTester {
       ok &= _expect('vector insert B success', !insB.hasErrors, true);
       final pkB = insB.firstPrimaryKey!;
 
-      // Pre-flush: durable ANN must not expose unflushed inserts.
+      // Pre-flush: strong consistency must include unflushed writes.
       final beforeFlush = await db.vectorSearch(
         table.name,
         fieldName: field,
         queryVector: vExact,
         topK: 5,
         searchDepth: 50,
+        consistency: ReadConsistency.strong,
       );
       final beforePks = beforeFlush.map((h) => h.primaryKey).toSet();
       ok &= _expect(
-        'pre-flush ANN must not contain unflushed pkA',
+        'pre-flush strong ANN contains unflushed pkA',
         beforePks.contains(pkA),
-        false,
+        true,
+      );
+      ok &= _expect(
+        'pre-flush strong ANN top1 is unflushed pkA',
+        beforeFlush.isNotEmpty ? beforeFlush.first.primaryKey : null,
+        pkA,
       );
 
       await db.flush();
@@ -4726,6 +4735,228 @@ class DatabaseTester {
     } catch (e, s) {
       ok = false;
       _failTest('Exception in _testVectorCrudFlushAndSearch: $e\n$s');
+    } finally {
+      try {
+        await db.clear(table.name);
+        await db.flush();
+      } catch (_) {}
+    }
+    return ok;
+  }
+
+  /// Verifies [ReadConsistency] for vector search visibility before/after flush.
+  Future<bool> _testVectorReadConsistency() async {
+    log.add(
+      '--- Testing: Vector ReadConsistency Visibility ---',
+      LogLevel.debug,
+    );
+    var ok = true;
+    final table = ExampleSchemas.embeddings128;
+    const field = 'embedding';
+    const dims = ExampleSchemas.vectorDimLow;
+
+    VectorData axisAt(int axis) {
+      final values = List<double>.filled(dims, 0.0);
+      values[axis % dims] = 1.0;
+      return VectorData.fromList(values);
+    }
+
+    Future<bool> hitsPk(
+      VectorData query,
+      String pk, {
+      ReadConsistency? consistency,
+    }) async {
+      final hits = await db.vectorSearch(
+        table.name,
+        fieldName: field,
+        queryVector: query,
+        topK: 5,
+        consistency: consistency,
+      );
+      return hits.isNotEmpty && hits.first.primaryKey == pk;
+    }
+
+    try {
+      await db.clear(table.name);
+      await db.flush();
+
+      // --- strong: unflushed insert/update/delete must be visible ---
+      final vStrong = axisAt(1);
+      final insStrong = await db.insert(table.name, {
+        'name': 'rc_strong',
+        'embedding': vStrong,
+      });
+      ok &= _expect('strong insert success', !insStrong.hasErrors, true);
+      final pkStrong = insStrong.firstPrimaryKey!;
+
+      ok &= _expect(
+        'strong: unflushed insert visible',
+        await hitsPk(vStrong, pkStrong, consistency: ReadConsistency.strong),
+        true,
+      );
+      final strongMatch = await db
+          .query(table.name)
+          .select(['id'])
+          .matchVector(field, vStrong, consistency: ReadConsistency.strong)
+          .limit(3);
+      ok &= _expect(
+        'strong: matchVector sees unflushed insert',
+        strongMatch.data.isNotEmpty &&
+            strongMatch.data.first['id']?.toString() == pkStrong,
+        true,
+      );
+
+      final vStrongUpd = axisAt(2);
+      final updStrong = await db.update(table.name, {
+        'name': 'rc_strong_upd',
+        'embedding': vStrongUpd,
+      }).whereEqual('id', pkStrong);
+      ok &= _expect('strong update success', !updStrong.hasErrors, true);
+      ok &= _expect(
+        'strong: updated vector visible pre-flush',
+        await hitsPk(vStrongUpd, pkStrong, consistency: ReadConsistency.strong),
+        true,
+      );
+      final strongOldHits = await db.vectorSearch(
+        table.name,
+        fieldName: field,
+        queryVector: vStrong,
+        topK: 5,
+        minScore: 0.5,
+        consistency: ReadConsistency.strong,
+      );
+      ok &= _expect(
+        'strong: old vector hidden pre-flush',
+        strongOldHits.any((h) => h.primaryKey == pkStrong),
+        false,
+      );
+
+      final delStrong = await db.delete(table.name).whereEqual('id', pkStrong);
+      ok &= _expect('strong delete success', !delStrong.hasErrors, true);
+      ok &= _expect(
+        'strong: deleted pk invisible pre-flush',
+        (await db.vectorSearch(
+          table.name,
+          fieldName: field,
+          queryVector: vStrongUpd,
+          topK: 5,
+          minScore: 0.5,
+          consistency: ReadConsistency.strong,
+        ))
+            .any((h) => h.primaryKey == pkStrong),
+        false,
+      );
+      await db.flush();
+
+      // --- eventual: unflushed insert hidden until flush ---
+      await db.clear(table.name);
+      await db.flush();
+      final vEventual = axisAt(3);
+      final insEventual = await db.insert(table.name, {
+        'name': 'rc_eventual',
+        'embedding': vEventual,
+      });
+      ok &= _expect('eventual insert success', !insEventual.hasErrors, true);
+      final pkEventual = insEventual.firstPrimaryKey!;
+
+      ok &= _expect(
+        'eventual: unflushed insert not visible',
+        await hitsPk(
+          vEventual,
+          pkEventual,
+          consistency: ReadConsistency.eventual,
+        ),
+        false,
+      );
+      ok &= _expect(
+        'eventual: strong still sees unflushed insert',
+        await hitsPk(
+          vEventual,
+          pkEventual,
+          consistency: ReadConsistency.strong,
+        ),
+        true,
+      );
+      await db.flush();
+      ok &= _expect(
+        'eventual: visible after flush',
+        await hitsPk(
+          vEventual,
+          pkEventual,
+          consistency: ReadConsistency.eventual,
+        ),
+        true,
+      );
+
+      // --- auto: low-frequency small write stays immediately searchable ---
+      await db.clear(table.name);
+      await db.flush();
+      final vAuto = axisAt(4);
+      final insAuto = await db.insert(table.name, {
+        'name': 'rc_auto',
+        'embedding': vAuto,
+      });
+      ok &= _expect('auto insert success', !insAuto.hasErrors, true);
+      final pkAuto = insAuto.firstPrimaryKey!;
+      ok &= _expect(
+        'auto: low-frequency unflushed insert visible',
+        await hitsPk(vAuto, pkAuto, consistency: ReadConsistency.auto),
+        true,
+      );
+      final autoDefault = await hitsPk(vAuto, pkAuto);
+      ok &= _expect(
+        'default consistency matches auto for low-frequency write',
+        autoDefault,
+        true,
+      );
+
+      // --- auto: large pending batch prefers throughput (not forced visible) ---
+      await db.clear(table.name);
+      await db.flush();
+      // Keep the probe vector unique: axisAt(100+i) wraps in 128-d and collides
+      // with axisAt(5), which makes top1 unstable across identical neighbors.
+      final bulkQuery = axisAt(5);
+      String? pkBulk0;
+      for (int i = 0; i < 300; i++) {
+        final embedding = i == 0
+            ? bulkQuery
+            : _vectorAtCosine(bulkQuery, 0.15, seed: 2000 + i);
+        final ins = await db.insert(table.name, {
+          'name': 'rc_bulk_$i',
+          'embedding': embedding,
+        });
+        if (ins.hasErrors) {
+          ok = false;
+          _failTest('auto bulk insert $i failed: ${ins.message}');
+          break;
+        }
+        pkBulk0 ??= ins.firstPrimaryKey;
+      }
+      if (pkBulk0 != null) {
+        ok &= _expect(
+          'auto: large pending batch not forced visible pre-flush',
+          await hitsPk(bulkQuery, pkBulk0, consistency: ReadConsistency.auto),
+          false,
+        );
+        ok &= _expect(
+          'strong: large pending batch still visible',
+          await hitsPk(
+            bulkQuery,
+            pkBulk0,
+            consistency: ReadConsistency.strong,
+          ),
+          true,
+        );
+        await db.flush();
+        ok &= _expect(
+          'auto: large batch visible after flush',
+          await hitsPk(bulkQuery, pkBulk0, consistency: ReadConsistency.auto),
+          true,
+        );
+      }
+    } catch (e, s) {
+      ok = false;
+      _failTest('Exception in _testVectorReadConsistency: $e\n$s');
     } finally {
       try {
         await db.clear(table.name);

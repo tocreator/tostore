@@ -41,6 +41,7 @@ factory DataStoreConfig({
   bool? enablePrewarmCache,
   int? prewarmThresholdMB,
   double? vectorCacheBudgetRatio,
+  ReadConsistency defaultVectorReadConsistency = ReadConsistency.auto,
   // journal / batch / flush / open files...
   bool? enableJournal,
   bool? persistRecoveryOnCommit,
@@ -73,6 +74,7 @@ factory DataStoreConfig({
 | `globalKvCapacityConfig` | null | Global KV capacity (same shape; no `sourceField`) |
 | `cacheMemoryBudgetMB` | auto | Memory cache budget (unrelated to table/KV `CapacityConfig`) |
 | `vectorCacheBudgetRatio` | 0.50 (adaptive) | Proportion of cache budget dedicated to vector index cache ceiling |
+| `defaultVectorReadConsistency` | `ReadConsistency.auto` | Default vector search consistency (`auto` / `strong` / `eventual`) when omitted per query |
 | `maxConcurrency` | auto | Vector/crypto workers |
 | `isServerEnvironment` | auto-detected | Changes partition/concurrency defaults |
 

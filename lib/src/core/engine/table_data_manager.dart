@@ -600,6 +600,8 @@ class TableDataManager {
               schemaVersion: be.schemaVersion,
             ),
           );
+          _dataStore.vectorIndexManager
+              ?.notifyPendingPkMutated(table.tableUid, pk);
         }
       }
     }

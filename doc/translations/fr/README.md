@@ -38,13 +38,11 @@
 
 ## <a id="why-tostore"></a>Pourquoi choisir ToStore ?
 
-ToStore est un moteur de données moderne conçu pour l'ère de l'AGI et les scénarios d'intelligence en périphérie. Basé sur une architecture de nœuds auto-routés (Self-Routing), il confère aux nœuds une grande autonomie et une extensibilité horizontale élastique, découplant logiquement les performances de l'échelle des données — en périphérie comme dans le cloud, le mono-nœud vise les tables structurées à l'échelle du billion (10¹²), et la récupération vectorielle / texte sparse vise aussi 10B+.
+ToStore est un moteur de données moderne pour l'ère de l'AGI, couvrant les scénarios locaux, périphériques et cloud avec une architecture unifiée. Il unifie données structurées relationnelles, clé-valeur, vecteurs denses, vecteurs neuronaux sparse et texte non structuré ; avec recherche plein texte (récupération lexicale), recherche vectorielle, récupération neuronale sparse et récupération hybride multimodale (fusion de rappel multi-voies) intégrées. Les performances d'opération et de récupération sont logiquement découplées de l'échelle des données — même un mono-nœud ordinaire en périphérie peut soutenir des volumes ultra-larges, la capacité étant limitée par l'espace disque.
 
-Le modelage d'exécution et les chemins d'exécution non bloquants maintiennent l'évolution de l'architecture toujours en ligne et totalement transparente pour les opérations métier — les changements déclaratifs de schéma, la rotation des clés de codage des données et le refactoring massif de données s'effectuent sans interruption. Il prend en charge les Agents et l'exploitation automatisée avec création de tables à l'exécution, évolution dynamique de la mémoire, ainsi que leur évolution autonome et leur itération continue — sans interrompre le service.
+Le modelage d'exécution et les chemins non bloquants maintiennent l'évolution de l'architecture toujours en ligne : changements déclaratifs de schéma, rotation des clés et refactoring massif se terminent sans interruption. Il prend en charge la création de tables à l'exécution, l'évolution dynamique de la mémoire, l'exploitation automatisée, l'évolution autonome et l'itération continue — sans interrompre le service. Capacités d'entreprise : transactions ACID, requêtes relationnelles complexes (JOINs, clés étrangères en cascade), TTL au niveau table, éviction par capacité (FIFO / LRU), agrégations, expressions atomiques, chiffrement, isolation multi-espace avec partage global, auto-récupération et protocole standardisé de codes d'état — pour charges à haute concurrence, simulation sandbox et multi-tenant, tout en répondant naturellement aux besoins des agents : métabolisme de mémoire, isolation cognitive du sujet, feedback déterministe et auto-correction.
 
-Il unifie les données structurées relationnelles, les vecteurs denses, les vecteurs neuronaux sparse et le texte non structuré dans un seul moteur, avec récupération lexicale de texte, récupération de vecteurs denses, récupération neuronale sparse et fusion de rappel multi-voies intégrées. Les capacités de niveau entreprise incluent les transactions ACID, les requêtes relationnelles complexes (JOINs, clés étrangères en cascade), le TTL au niveau table, les agrégations, ainsi que les algorithmes de clé primaire distribuée, les expressions atomiques, le chiffrement, l'isolation multi-espace et la récupération automatique.
-
-Alors que l'informatique continue de se déplacer vers l'intelligence en périphérie, les appareils ne sont plus de simples « affichages de contenu », mais des nœuds intelligents responsables de la génération locale, de la perception de l'environnement, de la prise de décision en temps réel et de la coordination des données. ToStore offre à la périphérie des capacités distribuées pour des ensembles de données massifs et une génération locale complexe d'IA. La collaboration intelligente approfondie entre les nœuds périphériques et cloud fournit une base de données fiable pour l'interaction multimodale, la mémoire à long terme, le RAG et les bases de connaissances locales, la récupération hybride, la modélisation spatiale, la collaboration autonome en périphérie et des scénarios similaires.
+À mesure que les mondes ouverts immersifs, la réalité mixte et les agents compagnons toujours actifs se déploient, le calcul s'étend au terminal : les appareils deviennent des nœuds intelligents de génération locale, de perception de l'environnement, de décisions en temps réel et de collaboration de données. Les bases traditionnelles peinent à satisfaire à la fois faible latence, haute disponibilité, offline-first et évolution en ligne. ToStore est né pour cela — avec une architecture de nœuds Self-Routing et plusieurs algorithmes de clé primaire distribuée, les nœuds sont hautement autonomes et s'étendent horizontalement de façon élastique. Utilisable immédiatement comme moteur local autonome, ou évolutif vers un cluster multinœud cloud avec collaboration périphérie–cloud — base de données pour interaction multimodale, mémoire court et long terme, RAG, bases de connaissances locales, modélisation spatiale et collaboration autonome en périphérie.
 
 ## <a id="key-features"></a>Principales fonctionnalités
 
@@ -66,7 +64,7 @@ Alors que l'informatique continue de se déplacer vers l'intelligence en périph
 
 - 🔍 **Requêtes structurées et récupération hybride**
   - Prédicats complexes, JOINs, agrégations, TTL au niveau de la table et éviction par capacité (FIFO / LRU)
-  - Texte lexical, vecteurs denses et récupération neuronale sparse sur la même chaîne de requête
+  - Recherche plein texte (lexicale), vecteurs denses et récupération neuronale sparse sur la même chaîne de requête
   - Classement par fusion de rappel multi-voies, avec scores et diagnostics de canal dans le résultat
 
 - ⚡ **Exécution parallèle et planification des ressources**
@@ -89,7 +87,7 @@ Ajoutez `tostore` à votre `pubspec.yaml` :
 
 ```yaml
 dependencies:
-  tostore: ^3.6.3
+  tostore: ^3.6.5
 ```
 
 ### For AI Coding Assistants
@@ -740,7 +738,7 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 
 La récupération lexicale de texte, de vecteurs denses et neuronale sparse partagent une même chaîne de requête (`matchText` / `matchVector` / `matchSparse`) : combinez-les avec des prédicats structurés sur la même chaîne, ou fusionnez plusieurs branches de rappel. Les scores et diagnostics de canal sont renvoyés dans `QueryResult.retrieval`, alignés 1:1 avec les lignes de `data`. Si vous n'avez besoin que des clés primaires et des scores, préférez `.select(['id'])` (ou le nom de votre champ PK) pour que le moteur évite d'hydrater les lignes complètes — sinon la récupération hybride matérialise les enregistrements entiers (y compris de gros embeddings) et le débit peut chuter fortement. Pour un ANN dédié sans filtres ni fusion, `db.vectorSearch(...)` renvoie `List<VectorSearchResult>` (clé primaire + score) avec le même chemin de recherche central.
 
-**Visibilité de recherche** : Après un insert/update réussi, les index ordinaires, texte et sparse sont immédiatement interrogeables ; les index vectoriels ne sont pas construits sur le chemin d'écriture (pour ne pas nuire au débit) et ne sont pas immédiatement recherchables. Quand vous devez les inclure dans la recherche, appelez `await db.flush()` après votre lot métier (commodité optionnelle) ; ce n'est qu'alors qu'ils participent à `matchVector` / `vectorSearch`.
+**Visibilité de recherche** : Après un insert/update/delete réussi, les index ordinaires, texte et sparse sont immédiatement interrogeables. La visibilité de la recherche vectorielle est contrôlée par `ReadConsistency` (`consistency` par requête, ou globalement via `DataStoreConfig.defaultVectorReadConsistency`, défaut `auto`) : après des écritures peu fréquentes ou de petite taille, les nouveaux vecteurs restent immédiatement recherchables ; pendant des écritures soutenues à haute fréquence ou de gros lots, `auto` privilégie le débit de recherche et les nouvelles données deviennent visibles une fois la synchronisation en arrière-plan terminée. Utilisez `strong` si chaque écriture récente doit être immédiatement recherchable, ou `eventual` pour ne rechercher que les données d'index synchronisées.
 
 ```dart
 await db.createTables([
@@ -883,6 +881,7 @@ final ann = await db.vectorSearch(
   - `field` / `vector` : champ cible et vecteur de requête
   - `searchDepth` : `>= 1`, défaut `50` ; des valeurs plus élevées augmentent souvent le rappel et la latence ; plus proche voisin approximatif — **pas** un recall@K garanti
   - `distanceThreshold` : plafond de distance
+  - `consistency` : `ReadConsistency` (`auto` / `strong` / `eventual`) ; omis → `DataStoreConfig.defaultVectorReadConsistency`
 - Partagés
   - `weight` : poids de fusion multi-voies ; défaut `1.0`
   - `minScore` : plancher de pertinence
@@ -1499,6 +1498,8 @@ await for (final record in db.streamQuery('vector_data')
 }
 ```
 
+La gestion multi-nœuds est assurée par ToStore Server.
+
 ## <a id="primary-key-examples"></a>Exemples de clés primaires
 
 ToStore fournit plusieurs algorithmes de clé primaire distribués pour différents scénarios commerciaux :
@@ -1915,6 +1916,7 @@ final plain2 = ToCrypto.decode(cipher2, key: key, aad: aad);
 | **`cacheMemoryBudgetMB`** | (auto) | **Gestion fine de la mémoire.** Budget total de mémoire cache. Le moteur l'utilise pour piloter automatiquement la récupération LRU. |
 | **`enableJournal`** | **vrai** | **Auto-réparation en cas de crash.** Lorsqu'il est activé, le moteur peut récupérer automatiquement après un crash ou une panne de courant. |
 | **`defaultRecoveryDurability`** | **`standard`** | **Garantie de récupération à la réponse.** Définit le niveau d'auto-réparation avant que les opérations d'écriture ne renvoient de résultat :<br>• **`standard` (Par défaut)** : **Résistant aux crashs avant réponse.** Protégé contre les crashs d'application, exceptions non interceptées et arrêts OOM.<br>• **`durable`** : **Résistant aux coupures de courant avant réponse.** Forcé sur le stockage physique avant retour ; auto-réparation complète garantie même en cas de coupure soudaine.<br>• **`async`** : **Débit maximal.** Répond immédiatement et enregistre en arrière-plan ; après la réponse, pour de petits volumes, fenêtre de perte de quelques millisecondes seulement. |
+| **`defaultVectorReadConsistency`** | **`auto`** | **Cohérence de recherche vectorielle par défaut** lorsque `consistency` est omis sur `vectorSearch` / `matchVector` :<br>• **`auto` (par défaut)** : Équilibre latence et visibilité — immédiate après écritures peu fréquentes/petites ; pendant des écritures soutenues à haute fréquence ou de gros lots, privilégie le débit de recherche jusqu'à la fin de la synchronisation en arrière-plan.<br>• **`strong`** : Inclut toujours les écritures les plus récentes (peut ajouter de la latence sous forte charge d'écriture).<br>• **`eventual`** : Ne recherche que les données d'index synchronisées pour un débit stable maximal. |
 | **`persistRecoveryOnCommit`** | **vrai** | **Forte garantie de durabilité.** Lorsqu'elles sont vraies, les transactions validées sont synchronisées avec le stockage physique. Lorsqu'il est faux, le vidage est effectué de manière asynchrone en arrière-plan pour une meilleure vitesse, avec un faible risque de perte d'une infime quantité de données en cas de crash extrême. |
 | **`ttlCleanupIntervalMs`** | **300 000** | **Interrogation TTL globale.** L'intervalle d'arrière-plan pour l'analyse des données expirées lorsque le moteur n'est pas inactif. Des valeurs inférieures suppriment les données expirées plus tôt, mais coûtent plus cher. |
 | **`kvCapacityConfig`** | **null** | **Capacité KV d'espace.** Limite FIFO/LRU pour les clés d'espace ; ne pas définir `sourceField`. Voir [Éviction par capacité](#capacity-eviction). |
