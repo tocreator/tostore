@@ -61,6 +61,7 @@ class OldStructureMigrationHandler {
             dbPath: _dataStore.config.dbPath,
             dbName: _dataStore.config.dbName,
             config: _dataStore.config.copyWith(spaceName: spaceName),
+            modules: _dataStore.modules,
             isMigrationInstance: true);
         await migrationInstance.initialize();
 

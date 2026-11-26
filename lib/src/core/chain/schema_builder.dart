@@ -159,6 +159,19 @@ class SchemaBuilder with FutureBuilderMixin<SchemaUpdateResult> {
         ]);
       }
     }
+    if (type == IndexType.vector) {
+      _dataStore.requireVectorEngine(
+        tableName: _tableName,
+        indexName: indexName ?? fields.join('_'),
+        operation: 'addIndex',
+      );
+    } else if (type == IndexType.text || type == IndexType.sparse) {
+      _dataStore.requireWmbpEngine(
+        tableName: _tableName,
+        indexName: indexName ?? fields.join('_'),
+        operation: 'addIndex',
+      );
+    }
     _operations.add(MigrationOperation(
       type: MigrationType.addIndex,
       index: IndexSchema(

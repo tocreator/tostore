@@ -146,6 +146,7 @@ class V2Upgrade {
       dbPath: baseConfig.dbPath,
       dbName: baseConfig.dbName,
       config: baseConfig.copyWith(spaceName: spaceName),
+      modules: _dataStore.modules,
       isMigrationInstance: true,
     );
 

@@ -10,7 +10,7 @@ import '../../model/result_status.dart';
 import '../../model/result_type.dart';
 import '../../model/table_identity.dart';
 import '../../model/table_schema.dart';
-import '../ngh/ngh_page.dart';
+import 'ngh_wire_constants.dart';
 import '../storage/store_page.dart';
 
 /// Stable field IDs for [TimestampsCodec]. Reserved: 3..127.

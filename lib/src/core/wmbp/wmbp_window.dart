@@ -178,7 +178,6 @@ class WmbpEncodedWindow {
     return _lazyPresence = _buildPresenceBits(offsets);
   }
 
-  @pragma('vm:prefer-inline')
   int impactAt(int docOffset) {
     final int off = docOffset & WmbpConstants.windowMask;
     // State-III: Rank1 over presence — never force offset materialization.

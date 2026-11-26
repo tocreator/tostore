@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - Added `ReadConsistency` (`auto` / `strong` / `eventual`) to control whether newly written vectors are searchable before background sync completes. Configure per query via `consistency` on `vectorSearch` / `matchVector` / `orMatchVector`, or set the instance default with `DataStoreConfig.defaultVectorReadConsistency` (default `auto`).
+- Added optional `modules` on `ToStore.open` / `ToStore.memory` for size-sensitive apps: omit unused vector / full-text / sparse retrieval to shrink release packages (typically ~1–1.8 MB per architecture). Default remains `all`. Presets: `core` (tables + KV), `vector`, `textSparse`; combine with `+`. Pass the same `modules` at every open site; disabled capabilities throw `DbException` (`ResultType.devModuleNotEnabled`).
 
 ## 3.6.3
 

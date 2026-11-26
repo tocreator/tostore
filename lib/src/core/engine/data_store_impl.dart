@@ -11,6 +11,7 @@ import '../../handler/parallel_processor.dart';
 import '../../handler/platform_handler.dart';
 import '../../interface/kv_store.dart';
 import '../../interface/noop_storage_impl.dart';
+import '../../interface/retrieval_executor_port.dart';
 import '../../interface/status_provider.dart';
 import '../../model/backup_scope.dart';
 import '../../model/buffer_entry.dart';
@@ -74,7 +75,9 @@ import '../maintenance/promote_primary_key.dart';
 import '../maintenance/resource_manager.dart';
 import '../maintenance/ttl_cleanup_manager.dart';
 import '../maintenance/weight_manager.dart';
-import '../ngh/vector_index_manager.dart';
+import '../../interface/tostore_module.dart';
+import '../../interface/vector_engine_port.dart';
+import '../../interface/wmbp_engine_port.dart';
 import '../query/query_condition.dart';
 import '../query/query_executor.dart';
 import '../query/query_optimizer.dart';
@@ -89,7 +92,6 @@ import '../txn/transaction_context.dart';
 import '../txn/transaction_manager.dart';
 import '../txn/wal_manager.dart';
 import '../txn/write_buffer_manager.dart';
-import '../wmbp/wmbp_index_manager.dart';
 import 'index_manager.dart';
 import 'internal_kv_store.dart';
 import 'table_data_manager.dart';
@@ -205,8 +207,11 @@ class DataStoreImpl {
   DataStoreConfig? _config;
 
   IndexManager? _indexManager;
-  VectorIndexManager? _vectorIndexManager;
-  WmbpIndexManager? _wmbpIndexManager;
+  VectorEnginePort? _vectorIndexManager;
+  WmbpEnginePort? _wmbpIndexManager;
+  RetrievalExecutorPort? _retrievalExecutor;
+  ToStoreModulesBase _modules;
+  int _enabledModuleMask = 0;
   QueryOptimizer? _queryOptimizer;
   QueryExecutor? _queryExecutor;
   ForeignKeyManager? _foreignKeyManager;
@@ -427,11 +432,111 @@ class DataStoreImpl {
 
   IndexManager? get indexManager => _indexManager;
 
-  /// Get vector index manager
-  VectorIndexManager? get vectorIndexManager => _vectorIndexManager;
+  /// Configured optional capability modules for this instance.
+  ToStoreModulesBase get modules => _modules;
 
-  /// Text and neural-sparse index manager.
-  WmbpIndexManager? get wmbpIndexManager => _wmbpIndexManager;
+  /// Get vector index manager (null when vector retrieval is not enabled).
+  VectorEnginePort? get vectorIndexManager => _vectorIndexManager;
+
+  /// Text and neural-sparse index manager (null when text/sparse retrieval is not enabled).
+  WmbpEnginePort? get wmbpIndexManager => _wmbpIndexManager;
+
+  /// Retrieval & hybrid fusion executor (null when running with [ToStoreModules.core]).
+  RetrievalExecutorPort? get retrievalExecutor => _retrievalExecutor;
+
+  /// Returns [vectorIndexManager] or throws a clear [DbException] when
+  /// vector retrieval is not enabled on this instance.
+  VectorEnginePort requireVectorEngine({
+    String? tableName,
+    String? indexName,
+    String operation = 'vector operation',
+  }) {
+    final mgr = _vectorIndexManager;
+    if (mgr != null) return mgr;
+    final target = tableName != null
+        ? (indexName != null
+            ? 'table "$tableName" (index "$indexName")'
+            : 'table "$tableName"')
+        : operation;
+    throw DbException([
+      GeneralStatus(
+        type: ResultType.devModuleNotEnabled,
+        message:
+            'Vector retrieval module is required for $target ($operation). '
+            'Use ToStoreModules.vector (or omit modules for ToStoreModules.all).',
+      ),
+    ]);
+  }
+
+  /// Returns [wmbpIndexManager] or throws a clear [DbException] when
+  /// text/sparse retrieval is not enabled on this instance.
+  WmbpEnginePort requireWmbpEngine({
+    String? tableName,
+    String? indexName,
+    String operation = 'text/sparse operation',
+  }) {
+    final mgr = _wmbpIndexManager;
+    if (mgr != null) return mgr;
+    final target = tableName != null
+        ? (indexName != null
+            ? 'table "$tableName" (index "$indexName")'
+            : 'table "$tableName"')
+        : operation;
+    throw DbException([
+      GeneralStatus(
+        type: ResultType.devModuleNotEnabled,
+        message:
+            'Text/sparse retrieval module is required for $target ($operation). '
+            'Use ToStoreModules.textSparse (or omit modules for ToStoreModules.all).',
+      ),
+    ]);
+  }
+
+  /// Validates that all modules required by [schema]'s indexes are enabled.
+  /// Checks only [schema] itself (O(schema.indexes.length)), never scanning other tables.
+  void assertModulesForSchema(
+    TableSchema schema, {
+    String operation = 'schema operation',
+  }) {
+    for (final idx in schema.indexes) {
+      if (idx.type == IndexType.vector) {
+        requireVectorEngine(
+          tableName: schema.name,
+          indexName: idx.actualIndexName,
+          operation: operation,
+        );
+      } else if (idx.type == IndexType.text || idx.type == IndexType.sparse) {
+        requireWmbpEngine(
+          tableName: schema.name,
+          indexName: idx.actualIndexName,
+          operation: operation,
+        );
+      }
+    }
+  }
+
+  /// O(1) zero-lookup guard for write paths (insert / update / delete / batch).
+  /// Single integer bitwise check (~0.3 ns) across all module presets.
+  @pragma('vm:prefer-inline')
+  void assertModulesForTableWrite(TableContext table) {
+    final missing = table.requiredModuleMask & ~_enabledModuleMask;
+    if (missing == 0) return;
+    _throwMissingModuleForWrite(table, missing);
+  }
+
+  Never _throwMissingModuleForWrite(TableContext table, int missingMask) {
+    if ((missingMask & 1) != 0) {
+      requireVectorEngine(tableName: table.tableName, operation: 'write');
+    }
+    requireWmbpEngine(tableName: table.tableName, operation: 'write');
+    throw DbException([
+      GeneralStatus(
+        type: ResultType.devModuleNotEnabled,
+        message:
+            'Required optional module is not enabled for ${table.tableName}.',
+      ),
+    ]);
+  }
 
   /// Get resource manager
   ResourceManager? get resourceManager => _resourceManager;
@@ -528,6 +633,7 @@ class DataStoreImpl {
     String? dbName,
     DataStoreConfig? config,
     List<TableSchema> schemas = const [],
+    required ToStoreModulesBase modules,
     Future<void> Function(DataStoreImpl db)? onConfigure,
     Future<void> Function(DataStoreImpl db)? onCreate,
     Future<void> Function(DataStoreImpl db)? onOpen,
@@ -541,6 +647,7 @@ class DataStoreImpl {
       final instance = DataStoreImpl._internal(
         key,
         schemas,
+        modules,
         onConfigure,
         onCreate,
         onOpen,
@@ -554,6 +661,7 @@ class DataStoreImpl {
       final instance = DataStoreImpl._internal(
         '$key-migration-${DateTime.now().millisecondsSinceEpoch}',
         schemas,
+        modules,
         onConfigure,
         onCreate,
         onOpen,
@@ -568,11 +676,23 @@ class DataStoreImpl {
   DataStoreImpl._internal(
     this._instanceKey,
     List<TableSchema> schemas,
+    this._modules,
     this._onConfigure,
     this._onCreate,
     this._onOpen,
     this.isMigrationInstance,
-  ) : _userSchemas = schemas.toList();
+  )   : _userSchemas = schemas.toList(),
+        _enabledModuleMask = _modules.moduleMask;
+
+  /// Updates the configured modules on a reinitializing instance.
+  void updateModulesForReinitialize(ToStoreModulesBase modules) {
+    _modules = modules;
+    _enabledModuleMask = modules.moduleMask;
+  }
+
+  /// O(1) bitmask check whether [other] enables the same module set.
+  bool hasSameModules(ToStoreModulesBase other) =>
+      _modules.moduleMask == other.moduleMask;
 
   /// Start initialization process
   void _startInitialize(
@@ -878,8 +998,10 @@ class DataStoreImpl {
       await resourceInitFuture;
 
       _indexManager = IndexManager(this);
-      _vectorIndexManager = VectorIndexManager(this);
-      _wmbpIndexManager = WmbpIndexManager(this);
+      _enabledModuleMask = _modules.moduleMask;
+      _vectorIndexManager = _modules.createVectorEngine(this);
+      _wmbpIndexManager = _modules.createWmbpEngine(this);
+      _retrievalExecutor = _modules.createRetrievalExecutor(this);
       indexTreePartitionManager = IndexTreePartitionManager(this);
       tableTreePartitionManager = TableTreePartitionManager(this);
       _tableDataManager = TableDataManager(this);
@@ -1291,6 +1413,7 @@ class DataStoreImpl {
         _indexManager = null;
         _vectorIndexManager = null;
         _wmbpIndexManager = null;
+        _retrievalExecutor = null;
         _weightManager = null;
         _keyManager = null;
         tableMetaManager = null;
@@ -1461,6 +1584,7 @@ class DataStoreImpl {
         _treeMetaPageService = null;
         _vectorIndexManager = null;
         _wmbpIndexManager = null;
+        _retrievalExecutor = null;
         _tableDataManager = null;
         _queryOptimizer = null;
         _queryExecutor = null;
@@ -1540,6 +1664,10 @@ class DataStoreImpl {
           // New tables must set TTL sourceField (no virtual-ingest grandfather).
           requireTtlSourceField: true,
         );
+
+        // Fail fast if table defines vector/text/sparse indexes without the
+        // corresponding module enabled (O(schema.indexes.length)).
+        assertModulesForSchema(tableSchema, operation: 'createTable');
 
         // Validate foreign key constraints with referenced tables
         for (final fk in tableSchema.foreignKeys) {
@@ -8070,10 +8198,10 @@ class DataStoreImpl {
             consistency: consistency,
           ));
     }
-    final mgr = _vectorIndexManager;
-    if (mgr == null) {
-      return Future<List<VectorSearchResult>>.value(const []);
-    }
+    final mgr = requireVectorEngine(
+      tableName: tableName,
+      operation: 'vectorSearch',
+    );
     final syncTable = getTableContextSync(tableName);
     if (syncTable != null) {
       return mgr.vectorSearch(
@@ -8123,6 +8251,7 @@ class DataStoreImpl {
     final next = DataStoreImpl._internal(
       _instanceKey,
       List<TableSchema>.from(_userSchemas),
+      _modules,
       _onConfigure,
       _onCreate,
       _onOpen,

@@ -60,7 +60,6 @@ abstract final class VectorScoreCalibrator {
   }
 
   /// Maps effective physical similarity into `[0, 1]`.
-  @pragma('vm:prefer-inline')
   static double calibrateEffectiveSimilarity(
     double effectiveSimilarity,
     VectorScoreCalibration calibration, {
@@ -88,7 +87,6 @@ abstract final class VectorScoreCalibrator {
   }
 
   /// Evaluates cosine similarity into distance, rawScore, and score.
-  @pragma('vm:prefer-inline')
   static ({double distance, double rawScore, double score}) fromCosine({
     required double cosineSimilarity,
     VectorScoreCalibration calibration = VectorScoreCalibration.identity,
@@ -109,7 +107,6 @@ abstract final class VectorScoreCalibrator {
   }
 
   /// Evaluates squared L2 into distance, rawScore, and score.
-  @pragma('vm:prefer-inline')
   static ({double distance, double rawScore, double score}) fromSquaredL2({
     required double squaredDistance,
     required double querySquaredNorm,
@@ -133,7 +130,6 @@ abstract final class VectorScoreCalibrator {
   }
 
   /// Evaluates inner product into distance, rawScore, and score.
-  @pragma('vm:prefer-inline')
   static ({double distance, double rawScore, double score}) fromInnerProduct({
     required double innerProduct,
     required double querySquaredNorm,
@@ -162,7 +158,6 @@ abstract final class VectorScoreCalibrator {
   }
 
   /// Unified evaluation from raw inner product and squared norms.
-  @pragma('vm:prefer-inline')
   static ({double distance, double rawScore, double score}) evaluate({
     required VectorDistanceMetric metric,
     required double innerProduct,

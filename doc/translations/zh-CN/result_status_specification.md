@@ -1,4 +1,4 @@
-﻿# ToStore ResultStatus 自动化诊断与状态解析规范文档
+# ToStore ResultStatus 自动化诊断与状态解析规范文档
 
 为了方便自动化运维、AI 智能体代理、自动化测试脚本以及客户端程序精准识别数据库的各种运行结果和异常状态，ToStore 在新版本中引入了结构化的 `ResultStatus` 体系。
 
@@ -316,6 +316,7 @@
   | **Code**: `23001`<br>`ResultType.devLargeScaleOperationRequired` | **级别**：开发者错误<br>大规模数据操作需显式调用 `allowLargeScaleOperation()`（防 OOM；允许后阻塞分批完成，仅返回成功数；中断需自行重试）。 | <ul><li>`primaryKey`: `null`</li></ul> |
   | **Code**: `23002`<br>`ResultType.devLargeScaleOperationNotAllowedInTransaction` | **级别**：开发者错误<br>事务内不允许大规模数据操作；该错误会使当前事务失败并回滚。 | <ul><li>`primaryKey`: `null`</li></ul> |
   | **Code**: `24001`<br>`ResultType.devEngineIncompatible` | **级别**：**致命错误**<br>库配置或数据文件与当前引擎版本不兼容，强制拦截抛出。 | <ul><li>`primaryKey`: `null`</li></ul> |
+  | **Code**: `24002`<br>`ResultType.devModuleNotEnabled` | **级别**：开发者错误<br>所需 ToStore 模块未启用（向量 / 全文 / 神经稀疏）。 | <ul><li>`primaryKey`: `null`</li><li>`target`: 表/索引（如有）</li><li>`operation`: DDL/写入/检索操作名（如有）</li></ul> |
   | **Code**: `50003`<br>`ResultType.sysTransactionLimitExceeded` | **级别**：系统错误<br>内存压力下事务缓冲数据超过安全限制。 | <ul><li>`primaryKey`: `null`</li></ul> |
   | **Code**: `50004`<br>`ResultType.sysMigrationBatchExecutionFailed` | **级别**：系统错误<br>批量表结构迁移物理执行失败。 | <ul><li>`primaryKey`: `null`</li></ul> |
   | **Code**: `51001`<br>`ResultType.sysTimeoutLockAcquisition` | **级别**：系统错误<br>并发控制：在高负载下等待行锁或表锁，锁获取超时（默认 10s）。 | <ul><li>`primaryKey`: 等待获取锁的主键值（如有）</li><li>`target`: 锁定的资源名称</li><li>`operation`: `"acquire"`</li></ul> |
@@ -507,6 +508,7 @@ try {
 | **23001** | `DEV_LARGE_SCALE_OPERATION_REQUIRED` | `ResultType.devLargeScaleOperationRequired` | 开发者错误 | 大规模数据操作需显式调用 `allowLargeScaleOperation()`（防 OOM） |
 | **23002** | `DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION` | `ResultType.devLargeScaleOperationNotAllowedInTransaction` | 开发者错误 | 事务内不允许大规模数据操作 |
 | **24001** | `DEV_ENGINE_INCOMPATIBLE` | `ResultType.devEngineIncompatible` | **致命错误** | 库配置或数据文件与当前引擎版本不兼容，强制拦截抛出 |
+| **24002** | `DEV_MODULE_NOT_ENABLED` | `ResultType.devModuleNotEnabled` | 开发者错误 | 所需 ToStore 模块未启用（向量 / 全文 / 神经稀疏） |
 | **30000** | `DEV_INVALID_SCHEMA` | `ResultType.devInvalidSchema` | 开发者错误 | 表的 Schema 结构定义配置不正确 |
 | **30001** | `DEV_INVALID_SCHEMA_TABLE_NAME` | `ResultType.devInvalidSchemaTableName` | 开发者错误 | Schema 表名包含非法字符或超过长度限制 |
 | **30002** | `DEV_INVALID_SCHEMA_FIELD_NAME` | `ResultType.devInvalidSchemaFieldName` | 开发者错误 | Schema 字段名包含非法字符 |

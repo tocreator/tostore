@@ -11,13 +11,32 @@ class TableContext {
   final int dirIndex;
   final TableSchema schema;
 
+  /// Precomputed bitmask of optional retrieval modules required by [schema.indexes]:
+  /// bit 0 (`1`) = vector, bit 1 (`2`) = text/sparse.
+  final int requiredModuleMask;
+
   TableContext({
     required this.tableUid,
     required this.tableName,
     required this.isGlobal,
     required this.dirIndex,
     required this.schema,
-  });
+  }) : requiredModuleMask = _computeRequiredModuleMask(schema);
+
+  static int _computeRequiredModuleMask(TableSchema schema) {
+    final indexes = schema.indexes;
+    if (indexes.isEmpty) return 0;
+    var mask = 0;
+    for (int i = 0; i < indexes.length; i++) {
+      final type = indexes[i].type;
+      if (type == IndexType.vector) {
+        mask |= 1;
+      } else if (type == IndexType.text || type == IndexType.sparse) {
+        mask |= 2;
+      }
+    }
+    return mask;
+  }
 
   Map<String, FieldSchema>? _fieldMap;
   Map<String, FieldSchema> get fieldMap =>

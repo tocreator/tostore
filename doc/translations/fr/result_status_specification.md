@@ -311,6 +311,7 @@ Selon la plage de `code` / `codeKey` et la sous-classe spécifique de `ResultSta
   | `23001`<br>`devLargeScaleOperationRequired` | Large-scale data operation requires `allowLargeScaleOperation()` (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `23002`<br>`devLargeScaleOperationNotAllowedInTransaction` | Large-scale data operation is not allowed inside a transaction (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `24001`<br>`devEngineIncompatible` | **Critique**: Version du moteur incompatible | <ul><li>`primaryKey`: `null`</li></ul> |
+  | `24002`<br>`devModuleNotEnabled` | Module ToStore requis non activé (vecteur / texte / sparse) | <ul><li>`primaryKey`: `null`</li><li>`target`: Table/index (le cas échéant)</li><li>`operation`: Nom d'opération DDL/écriture/requête (le cas échéant)</li></ul> |
   | `50003`<br>`sysTransactionLimitExceeded` | Les données mises en tampon par la transaction dépassent la limite sûre sous pression mémoire (Erreur Système) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `50004`<br>`sysMigrationBatchExecutionFailed` | Échec de l'exécution du lot de migration (Erreur Système) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `51001`<br>`sysTimeoutLockAcquisition` | Expiration de l'acquisition du verrou (Erreur Système) | <ul><li>`primaryKey`: Clé cible (le cas échéant)</li><li>`target`: ID de la ressource de verrou</li><li>`operation`: `"acquire"`</li></ul> |
@@ -502,6 +503,7 @@ Reportez-vous au tableau ci-dessous pour le routage et l'analyse exacts des éta
 | **23001** | `DEV_LARGE_SCALE_OPERATION_REQUIRED` | `ResultType.devLargeScaleOperationRequired` | Erreur Développeur | Large-scale data operation requires `allowLargeScaleOperation()` to prevent OOM |
 | **23002** | `DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION` | `ResultType.devLargeScaleOperationNotAllowedInTransaction` | Developer Error | Large-scale data operation is not allowed inside a transaction |
 | **24001** | `DEV_ENGINE_INCOMPATIBLE` | `ResultType.devEngineIncompatible` | Erreur Développeur | **Critique**: Version du moteur incompatible |
+| **24002** | `DEV_MODULE_NOT_ENABLED` | `ResultType.devModuleNotEnabled` | Erreur Développeur | Module ToStore requis non activé (vecteur / texte / sparse) |
 | **30000** | `DEV_INVALID_SCHEMA` | `ResultType.devInvalidSchema` | Erreur Développeur | Définition de schéma de table invalide |
 | **30001** | `DEV_INVALID_SCHEMA_TABLE_NAME` | `ResultType.devInvalidSchemaTableName` | Erreur Développeur | Échec de validation du nom de la table |
 | **30002** | `DEV_INVALID_SCHEMA_FIELD_NAME` | `ResultType.devInvalidSchemaFieldName` | Erreur Développeur | Échec de validation du nom du champ |

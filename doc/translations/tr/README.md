@@ -33,14 +33,14 @@
 - [Neden Saklamalı](#why-tostore) | [Temel Özellikler](#key-features) | [Kurulum Kılavuzu](#installation) | [KV Modu](#quick-start-kv) | [Tablo Modu](#quick-start-table) | [Bellek Modu](#quick-start-memory)
 - [Şema Tanımı](#schema-definition) | [Dağıtılmış Mimari](#distributed-architecture) | [Basamaklı Yabancı Anahtarlar](#foreign-keys) | [Mobil/Masaüstü](#mobile-integration) | [Sunucu/Aracı](#server-integration) | [Birincil Anahtar Algoritmaları](#primary-key-examples)
 - [Gelişmiş Sorgular (KATIL)](#query-advanced) | [Toplama ve İstatistikler](#aggregation-stats) | [Karmaşık Mantık (Sorgu Durumu)](#query-condition) | [Reaktif Sorgu (izle)](#reactive-query) | [Akış Sorgusu](#streaming-query)
-- [Gelişmiş KV](#kv-advanced) | [Toplu İşlemler](#bulk-operations) | [Kurtarma Garantisi](#recovery-durability) | [Hibrit getirme (yoğun / seyrek / metin)](#hybrid-advanced) | [Tablo düzeyinde TTL](#ttl-config) | [Kapasite temizleme](#capacity-eviction) | [Etkili Sayfalandırma](#query-pagination) | [Bellek Probu ve Senkron Arama (peek)](#query-peek) | [Sorgu Önbelleği](#query-cache) | [Atomik İfadeler](#atomic-expressions) | [İşlemler](#transactions)
-- [Yönetim](#database-maintenance) | [Güvenlik Yapılandırması](#security-config) | [Hata İşleme](#error-handling) | [Performans ve Tanılama](#performance) | [Katkıda Bulunma](#contribute) | [YZ asistanları](#for-ai-coding-assistants)
+- [Gelişmiş KV](#kv-advanced) | [Toplu İşlemler](#bulk-operations) | [Kurtarma Garantisi](#recovery-durability) | [Hibrit getirme (yoğun / seyrek / tam metin)](#hybrid-advanced) | [Tablo düzeyinde TTL](#ttl-config) | [Kapasite temizleme](#capacity-eviction) | [Etkili Sayfalandırma](#query-pagination) | [Bellek Probu ve Senkron Arama (peek)](#query-peek) | [Sorgu Önbelleği](#query-cache) | [Atomik İfadeler](#atomic-expressions) | [İşlemler](#transactions)
+- [Yönetim](#database-maintenance) | [Güvenlik Yapılandırması](#security-config) | [Paket Boyutu Optimizasyonu](#bundle-size) | [Hata İşleme](#error-handling) | [Performans ve Tanılama](#performance) | [Katkıda Bulunma](#contribute) | [YZ asistanları](#for-ai-coding-assistants)
 
 ## <a id="why-tostore"></a>Neden ToStore'u Seçmelisiniz?
 
-ToStore, AGI çağı için modern bir veri motorudur; birleşik mimariyle yerel, uç ve bulut senaryolarını kapsar. İlişkisel yapılandırılmış veri, anahtar-değer, yoğun vektör, nöral seyrek vektör ve yapılandırılmamış metni bir arada taşır; yerleşik tam metin arama (sözcüksel getirme), vektör arama, nöral seyrek getirme ve çok kipli hibrit getirme (çok yollu getirme füzyonu) sunar. İşlem ve getirme performansı veri ölçeğinden mantıksal olarak ayrılır — sıradan bir uç tek düğüm bile ultra büyük ölçeği taşıyabilir; kapasite disk alanıyla belirlenir.
+ToStore, AGI çağı için modern bir veri motorudur; birleşik mimariyle yerel, uç ve bulut senaryolarını kapsar. İlişkisel yapılandırılmış veri, anahtar-değer, yoğun vektör, nöral seyrek vektör ve yapılandırılmamış metni bir arada taşır; yerleşik tam metin arama (sözcüksel getirme), vektör arama, nöral seyrek getirme ve çok kipli hibrit getirme — anlamsal çağrışım ile kesin olgusal getirmenin füzyonu — sunar. İşlem ve getirme performansı veri ölçeğinden mantıksal olarak ayrılır — sıradan bir uç tek düğüm bile ultra büyük ölçeği taşıyabilir; kapasite disk alanıyla belirlenir.
 
-Çalışma zamanı modellemesi ve engelsiz yürütme yolları mimari evrimi her zaman çevrimiçi tutar: bildirimsel şema değişiklikleri, anahtar rotasyonu ve büyük ölçekli yeniden yapılandırma kesintisiz tamamlanır. Çalışma zamanında tablo oluşturma, dinamik bellek evrimi, otomatik işletim, özerk evrim ve sürekli yinelemeyi destekler — hizmet kesintisi olmadan. ACID işlemleri, karmaşık ilişkisel sorgular (JOIN'ler, basamaklı yabancı anahtarlar), tablo düzeyinde TTL, kapasite tahliyesi (FIFO / LRU), toplama, atomik ifadeler, şifreleme, çoklu alan yalıtımı ve küresel paylaşım, kendi kendine iyileşme ve standartlaştırılmış durum kodu protokolü gibi kurumsal yetenekler sunar; yüksek eşzamanlı iş yükleri, sandbox simülasyonu ve çok kiracılı senaryoların yanı sıra ajanların bellek metabolizması, özne bilişsel yalıtımı, deterministik geri bildirim ve öz-düzeltme ihtiyaçlarına da doğal olarak uyum sağlar.
+Çalışma zamanı modellemesi ve engelsiz yürütme yolları mimari evrimi her zaman çevrimiçi tutar: bildirimsel şema değişiklikleri, anahtar rotasyonu ve büyük ölçekli yeniden yapılandırma kesintisiz tamamlanır. Ajan güdümlü özerk modelleme ve dinamik bellek evriminin yanı sıra otomatik işletim, özerk evrim ve sürekli yinelemeyi destekler — hizmet kesintisi olmadan. ACID işlemleri, karmaşık ilişkisel sorgular (JOIN'ler, basamaklı yabancı anahtarlar), tablo düzeyinde TTL, kapasite tahliyesi (FIFO / LRU), toplama, atomik ifadeler, şifreleme, çoklu alan yalıtımı ve küresel paylaşım, kendi kendine iyileşme ve standartlaştırılmış durum kodu protokolü gibi kurumsal yetenekler sunar; yüksek eşzamanlı iş yükleri, sandbox simülasyonu ve çok kiracılı senaryoların yanı sıra ajanların bellek metabolizması, özne bilişsel yalıtımı ve kolektif bilgi paylaşımı, deterministik geri bildirim ve öz-düzeltme ihtiyaçlarına da doğal olarak uyum sağlar.
 
 Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş ajanlar üretime geçtikçe hesaplama cihaza uzanır: terminaller yerel üretim, çevre algılama, gerçek zamanlı karar ve veri işbirliği için akıllı düğümler olur. Geleneksel veritabanları düşük gecikme, yüksek kullanılabilirlik, çevrimdışı öncelik ve çevrimiçi evrimi aynı anda karşılamakta zorlanır. ToStore bunun için doğdu — Self-Routing dağıtık düğüm mimarisi ve birden fazla dağıtık birincil anahtar algoritmasıyla düğümler yüksek özerklikte ve esnek yatay ölçeklenebilir. Yerel bağımsız motor olarak hemen kullanın veya uç–bulut işbirlikli bulut çok düğümlü kümeye evriltin — çok kipli etkileşim, kısa ve uzun vadeli bellek, RAG, yerel bilgi tabanları, uzamsal modelleme ve uç özerk işbirliği için veri temeli.
 
@@ -355,7 +355,7 @@ Uygulama kodunda yinelenen mantıktan kaçınarak ortak doğrulama kurallarını
 - `createIndex`: yüksek frekanslı filtreleme, sıralama veya ilişkiler için dizinler oluşturun
 - `fieldId` / `tableId`: geçiş sırasında alanlar ve tablolar için yeniden adlandırma tespitine yardımcı olun
 
-Ayrıca `unique: true` otomatik olarak tek alanlı benzersiz bir dizin oluşturur. `createIndex: true` ve yabancı anahtarlar otomatik olarak tek alanlı normal dizinler oluşturur; `indexes` bileşik dizinler, adlandırılmış dizinler ile metin / seyrek / vektör getirme dizinleri tanımlamak için daha uygundur.
+Ayrıca `unique: true` otomatik olarak tek alanlı benzersiz bir dizin oluşturur. `createIndex: true` ve yabancı anahtarlar otomatik olarak tek alanlı normal dizinler oluşturur; `indexes` bileşik dizinler, adlandırılmış dizinler ile tam metin / seyrek / vektör getirme dizinleri tanımlamak için daha uygundur. Güçlü yönler ve tipik senaryolar için bkz. [Hangi dizin kullanılmalı](#hybrid-advanced).
 
 ### <a id="schema-evolution"></a>Şema gelişimi (Schema Evolution)
 
@@ -734,11 +734,21 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 ```
 
 
-### <a id="hybrid-advanced"></a>Vektör, Metin ve Hibrit Getirme
+### <a id="hybrid-advanced"></a>Vektör, Tam Metin ve Hibrit Getirme
 
-Sözcüksel metin, yoğun vektör ve nöral seyrek getirme aynı sorgu zincirini paylaşır (`matchText` / `matchVector` / `matchSparse`): aynı zincirde yapılandırılmış koşullarla birleştirilebilir veya birden fazla getirme dalı kaynaştırılabilir. Skorlar ve kanal tanıları `QueryResult.retrieval` içinde döner ve `data` satırlarıyla 1:1 hizalanır. Yalnızca birincil anahtar ve skor gerektiğinde `.select(['id'])` (veya PK alan adınız) tercih edin; böylece motor tam satırları yüklemez — aksi halde hibrit getirme eksiksiz kayıtları (büyük embedding’ler dahil) materyalize eder ve verim keskin düşebilir. Filtre veya füzyon olmadan özel ANN için `db.vectorSearch(...)` aynı çekirdek arama yoluyla `List<VectorSearchResult>` (birincil anahtar + skor) döndürür.
+Tam metin arama (sözcüksel getirme), yoğun vektör ve nöral seyrek getirme aynı sorgu zincirini paylaşır (`matchText` / `matchVector` / `matchSparse`): aynı zincirde yapılandırılmış koşullarla birleştirilebilir veya birden fazla getirme dalı kaynaştırılabilir. Skorlar ve kanal tanıları `QueryResult.retrieval` içinde döner ve `data` satırlarıyla 1:1 hizalanır. Yalnızca birincil anahtar ve skor gerektiğinde `.select(['id'])` (veya PK alan adınız) tercih edin; böylece motor tam satırları yüklemez — aksi halde hibrit getirme eksiksiz kayıtları (büyük embedding’ler dahil) materyalize eder ve verim keskin düşebilir. Filtre veya füzyon olmadan özel ANN için `db.vectorSearch(...)` aynı çekirdek arama yoluyla `List<VectorSearchResult>` (birincil anahtar + skor) döndürür.
 
-**Arama görünürlüğü**: Insert/update/delete başarı döndükten sonra sıradan dizinler, metin dizinleri ve seyrek dizinler hemen aranabilir. Vektör arama görünürlüğü `ReadConsistency` ile kontrol edilir (sorgu başına `consistency`, veya genel `DataStoreConfig.defaultVectorReadConsistency`, varsayılan `auto`): düşük frekanslı veya küçük yazmalardan sonra yeni vektörler hemen aranabilir kalır; sürekli yüksek frekanslı veya büyük toplu yazmalar sırasında `auto` arama verimini önceler ve yeni veriler arka plan senkronizasyonu tamamlanınca görünür. Her en son yazmanın hemen aranabilir olması gerekiyorsa `strong`, yalnızca senkronize edilmiş dizin verisini aramak için `eventual` kullanın.
+**Hangi dizin kullanılmalı**:
+
+| Dizin | Güçlü olduğu yer | Tipik senaryolar |
+| :--- | :--- | :--- |
+| Sıradan dizin (B-tree) | Alan eşitliği / önek / aralık | Durum filtreleri, PK/FK, sıralama ve join |
+| Tam metin dizini (sözcüksel, `IndexType.text`) | Metin içinde anahtar sözcük/terim isabeti (embedding gerekmez) | Uygulama içi arama, cihaz üzeri bellek geri çağırma, RAG için kesin terim kanalı |
+| Yoğun vektör dizini (`IndexType.vector`) | Anlamsal benzerlik ve yeniden ifade | Anlamsal arama, genel RAG komşuları |
+| Nöral seyrek dizin (`IndexType.sparse`) | Ağırlıklı seyrek anlambilim, daha yorumlanabilir | Seyrek getirme; tam metin / yoğun ile karışım |
+| Hibrit (bir zincirde çok yol) | Anahtar sözcüklerde kesin eşleşme + anlamsal kapsam | Üretim RAG, kaçırmayan bilgi tabanları |
+
+**Arama görünürlüğü**: Insert/update/delete başarı döndükten sonra sıradan dizinler, tam metin dizinleri ve seyrek dizinler hemen aranabilir. Vektör arama görünürlüğü `ReadConsistency` ile kontrol edilir (sorgu başına `consistency`, veya genel `DataStoreConfig.defaultVectorReadConsistency`, varsayılan `auto`): düşük frekanslı veya küçük yazmalardan sonra yeni vektörler hemen aranabilir kalır; sürekli yüksek frekanslı veya büyük toplu yazmalar sırasında `auto` arama verimini önceler ve yeni veriler arka plan senkronizasyonu tamamlanınca görünür. Her en son yazmanın hemen aranabilir olması gerekiyorsa `strong`, yalnızca senkronize edilmiş dizin verisini aramak için `eventual` kullanın.
 
 ```dart
 await db.createTables([
@@ -771,7 +781,7 @@ await db.createTables([
       ),
     ],
     indexes: [
-      IndexSchema(fields: ['content'], type: IndexType.text), // Lexical text index
+      IndexSchema(fields: ['content'], type: IndexType.text), // Tam metin dizini (sözcüksel)
       IndexSchema(fields: ['features'], type: IndexType.sparse), // Neural sparse index
       IndexSchema(
         fields: ['embedding'],
@@ -789,7 +799,7 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Lexical text retrieval (engine tokenizes TextQuery.text;
+// 1) Tam metin arama (sözcüksel; engine tokenizes TextQuery.text;
 //    or use pre-tokenized TextQuery.terms / termsWeighted)
 final textHits = await db
     .query('documents')
@@ -857,7 +867,7 @@ final ann = await db.vectorSearch(
 
 | Kanal | Alan türü | İndeks | Sorgu API | Sorgu değeri |
 | :--- | :--- | :--- | :--- | :--- |
-| Sözcüksel metin | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
+| Tam metin (sözcüksel) | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
 | Nöral seyrek | `DataType.sparse` | `IndexType.sparse` | `matchSparse` / `orMatchSparse` | `SparseVectorData` |
 | Yoğun vektör | `DataType.vector` | `IndexType.vector` | `matchVector` / `orMatchVector` | `VectorData` vb. |
 
@@ -1932,6 +1942,35 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="bundle-size"></a>Paket Boyutu Optimizasyonu (İsteğe Bağlı Modüller)
+
+Varsayılan olarak `ToStore.open()` ve `ToStore.memory()`, `ToStoreModules.all` ön ayarını kullanarak yapısal tabloları, KV depolamayı, vektör aramayı, tam metin aramayı ve nöral seyrek aramayı kutudan çıktığı gibi etkinleştirir. Vektör, tam metin ve seyrek indekslerin toplam ek boyutu yalnızca yaklaşık **1 ~ 1,3 MB** (tek ABI referansı) olduğundan çoğu uygulama varsayılan yapılandırmayı doğrudan kullanabilir.
+
+Uygulamanızın paket boyutu konusunda katı gereksinimleri varsa ve bazı arama özelliklerine ihtiyaç duymuyorsanız, projedeki **tüm** `ToStore.open()` / `ToStore.memory()` çağrı noktalarında daha sade bir `ToStoreModules` ön ayarı geçin. Tüm platformlardaki (Android, iOS, macOS, Windows, Linux, HarmonyOS, Web) Release derlemelerinde etkinleştirilmeyen arama özellikleri derleme çıktısından otomatik olarak kaldırılır:
+
+| Ön Ayar | Dahil Edilen Yetenekler |
+| :--- | :--- |
+| `ToStoreModules.all` (varsayılan) | Yapısal tablolar + KV + vektör + tam metin + seyrek arama |
+| `ToStoreModules.core` | Yalnızca yapısal tablolar + KV (en küçük boyut) |
+| `ToStoreModules.vector` | Yapısal tablolar + KV + vektör arama |
+| `ToStoreModules.textSparse` | Yapısal tablolar + KV + tam metin + seyrek arama |
+| `presetA + presetB` | `+` ile istediğiniz alt kümeyi serbestçe birleştirin |
+
+```dart
+// Yalnızca yapısal tablolar + KV (kullanılmayan arama modülleri Release derlemede kaldırılır)
+final db = await ToStore.open(
+  dbPath: appDbPath,
+  modules: ToStoreModules.core,
+);
+
+// Veya yalnızca ihtiyacınız olanları etkinleştirip birleştirin:
+// modules: ToStoreModules.vector
+// modules: ToStoreModules.textSparse
+// modules: ToStoreModules.vector + ToStoreModules.textSparse
+```
+
+> **Not**: Devre dışı bırakılmış bir vektör, tam metin veya seyrek indeks için indeks oluşturma, yazma ya da sorgulama yapıldığında ToStore anında açık bir `DbException` (`ResultType.devModuleNotEnabled`) fırlatır.
 
 ---
 

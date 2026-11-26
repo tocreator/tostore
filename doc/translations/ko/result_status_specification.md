@@ -311,6 +311,7 @@ Dart/Flutter에서 `ResultStatus`와 `ResultType`은 수동 범위 체크나 문
   | `23001`<br>`devLargeScaleOperationRequired` | 대규모 데이터 작업에 `allowLargeScaleOperation()` 필요(개발자 오류) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `23002`<br>`devLargeScaleOperationNotAllowedInTransaction` | Large-scale data operation is not allowed inside a transaction (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `24001`<br>`devEngineIncompatible` | **심각**: 엔진 버전 불일치(개발자 오류) | <ul><li>`primaryKey`: `null`</li></ul> |
+  | `24002`<br>`devModuleNotEnabled` | 필요한 ToStore 모듈이 활성화되지 않음(벡터 / 전문 / 희소) | <ul><li>`primaryKey`: `null`</li><li>`target`: 테이블/인덱스(있는 경우)</li><li>`operation`: DDL/쓰기/검색 작업명(있는 경우)</li></ul> |
   | `50003`<br>`sysTransactionLimitExceeded` | 메모리 압박 상태에서 트랜잭션 버퍼 데이터가 안전 한도를 초과함(시스템 오류) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `50004`<br>`sysMigrationBatchExecutionFailed` | 마이그레이션 배치 실행 실패(시스템 오류) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `51001`<br>`sysTimeoutLockAcquisition` | 락 획득 타임아웃(시스템 오류) | <ul><li>`primaryKey`: 대상 키(존재 시)</li><li>`target`: 락 리소스 ID</li><li>`operation`: `"acquire"`</li></ul> |
@@ -502,6 +503,7 @@ try {
 | **23001** | `DEV_LARGE_SCALE_OPERATION_REQUIRED` | `ResultType.devLargeScaleOperationRequired` | 개발자 오류 | 대규모 데이터 작업에 `allowLargeScaleOperation()` 필요(OOM 방지) |
 | **23002** | `DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION` | `ResultType.devLargeScaleOperationNotAllowedInTransaction` | Developer Error | Large-scale data operation is not allowed inside a transaction |
 | **24001** | `DEV_ENGINE_INCOMPATIBLE` | `ResultType.devEngineIncompatible` | 개발자 오류 | **심각**: 엔진 버전 불일치 |
+| **24002** | `DEV_MODULE_NOT_ENABLED` | `ResultType.devModuleNotEnabled` | 개발자 오류 | 필요한 ToStore 모듈이 활성화되지 않음(벡터 / 전문 / 희소) |
 | **30000** | `DEV_INVALID_SCHEMA` | `ResultType.devInvalidSchema` | 개발자 오류 | 유효하지 않은 테이블 스키마 정의 |
 | **30001** | `DEV_INVALID_SCHEMA_TABLE_NAME` | `ResultType.devInvalidSchemaTableName` | 개발者 오류 | 테이블 이름 검증 오류 |
 | **30002** | `DEV_INVALID_SCHEMA_FIELD_NAME` | `ResultType.devInvalidSchemaFieldName` | 개발자 오류 | 필드 이름 검증 오류 |

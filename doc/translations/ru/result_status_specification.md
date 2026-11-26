@@ -311,6 +311,7 @@
   | `23001`<br>`devLargeScaleOperationRequired` | Large-scale data operation requires `allowLargeScaleOperation()` (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `23002`<br>`devLargeScaleOperationNotAllowedInTransaction` | Large-scale data operation is not allowed inside a transaction (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `24001`<br>`devEngineIncompatible` | **Критично**: Версия ядра несовместима | <ul><li>`primaryKey`: `null`</li></ul> |
+  | `24002`<br>`devModuleNotEnabled` | Требуемый модуль ToStore не включён (вектор / текст / sparse) | <ul><li>`primaryKey`: `null`</li><li>`target`: Таблица/индекс (при наличии)</li><li>`operation`: Имя DDL/записи/запроса (при наличии)</li></ul> |
   | `50003`<br>`sysTransactionLimitExceeded` | Буферизованные данные транзакции превышают безопасный предел при нехватке памяти (Системная ошибка) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `50004`<br>`sysMigrationBatchExecutionFailed` | Сбой выполнения пакета миграции (Системная ошибка) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `51001`<br>`sysTimeoutLockAcquisition` | Таймаут получения блокировки (Системная ошибка) | <ul><li>`primaryKey`: Целевой ключ (при наличии)</li><li>`target`: ID ресурса блокировки</li><li>`operation`: `"acquire"`</li></ul> |
@@ -502,6 +503,7 @@ try {
 | **23001** | `DEV_LARGE_SCALE_OPERATION_REQUIRED` | `ResultType.devLargeScaleOperationRequired` | Ошибка разработчика | Large-scale data operation requires `allowLargeScaleOperation()` to prevent OOM |
 | **23002** | `DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION` | `ResultType.devLargeScaleOperationNotAllowedInTransaction` | Developer Error | Large-scale data operation is not allowed inside a transaction |
 | **24001** | `DEV_ENGINE_INCOMPATIBLE` | `ResultType.devEngineIncompatible` | Ошибка разработчика | **Критично**: Версия ядра несовместима |
+| **24002** | `DEV_MODULE_NOT_ENABLED` | `ResultType.devModuleNotEnabled` | Ошибка разработчика | Требуемый модуль ToStore не включён (вектор / текст / sparse) |
 | **30000** | `DEV_INVALID_SCHEMA` | `ResultType.devInvalidSchema` | Ошибка разработчика | Недопустимое определение схемы таблицы |
 | **30001** | `DEV_INVALID_SCHEMA_TABLE_NAME` | `ResultType.devInvalidSchemaTableName` | Ошибка разработчика | Ошибка валидации имени таблицы |
 | **30002** | `DEV_INVALID_SCHEMA_FIELD_NAME` | `ResultType.devInvalidSchemaFieldName` | Ошибка разработчика | Ошибка валидации имени поля |

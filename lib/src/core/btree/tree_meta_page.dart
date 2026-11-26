@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import '../../handler/binary_codec.dart';
 import '../codec/meta_binary_codec.dart';
-import '../ngh/ngh_page.dart';
+import '../codec/ngh_wire_constants.dart';
 import '../storage/store_page.dart';
 
 /// Stable field IDs for [TreeMetaPagePayload]. Reserved: 3..127, 128..255 extension.

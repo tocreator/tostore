@@ -1888,15 +1888,26 @@ class IndexManager {
     if (indexUid.isEmpty) return;
 
     if (indexSchema.type == IndexType.vector) {
-      await _dataStore.vectorIndexManager?.beginIndexBuild(table, indexSchema);
+      await _dataStore
+          .requireVectorEngine(
+            tableName: table.tableName,
+            indexName: indexSchema.actualIndexName,
+            operation: 'beginIndexBuild',
+          )
+          .beginIndexBuild(table, indexSchema);
       return;
     }
     if (indexSchema.type == IndexType.text ||
         indexSchema.type == IndexType.sparse) {
+      final wmbp = _dataStore.requireWmbpEngine(
+        tableName: table.tableName,
+        indexName: indexSchema.actualIndexName,
+        operation: 'beginIndexBuild',
+      );
       // Wipe durable .wmbp partitions before dropping the in-memory corpus so
       // rebuild / migration cannot merge onto stale posting chains.
       await deletePhysicalIndexArtifacts(table, indexUid);
-      _dataStore.wmbpIndexManager?.dropIndex(table, indexSchema);
+      wmbp.dropIndex(table, indexSchema);
       return;
     }
 
@@ -3540,10 +3551,15 @@ class IndexManager {
     // before B+Tree flush so hydrate cannot wait on (or be starved by)
     // overlapping index I/O under the same storage lock manager.
     Future<void> flushVectorIndexes() async {
-      if (vectorTargets.isEmpty || _dataStore.vectorIndexManager == null) {
+      if (vectorTargets.isEmpty) {
         return;
       }
-      await _dataStore.vectorIndexManager!.writeChanges(
+      final vectorMgr = _dataStore.requireVectorEngine(
+        tableName: table.tableName,
+        indexName: vectorTargets.first.actualIndexName,
+        operation: 'writeIndexChanges',
+      );
+      await vectorMgr.writeChanges(
         table: table,
         inserts: inserts,
         updates: updates,
@@ -3556,8 +3572,13 @@ class IndexManager {
     }
 
     await flushVectorIndexes();
-    if (wmbpTargets.isNotEmpty && _dataStore.wmbpIndexManager != null) {
-      await _dataStore.wmbpIndexManager!.applyChanges(
+    if (wmbpTargets.isNotEmpty) {
+      final wmbpMgr = _dataStore.requireWmbpEngine(
+        tableName: table.tableName,
+        indexName: wmbpTargets.first.actualIndexName,
+        operation: 'writeIndexChanges',
+      );
+      await wmbpMgr.applyChanges(
         table: table,
         schema: schema,
         inserts: inserts,

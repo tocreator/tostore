@@ -1000,6 +1000,7 @@ class MigrationManager {
               dbPath: _dataStore.config.dbPath,
               dbName: _dataStore.config.dbName,
               config: _dataStore.config.copyWith(spaceName: space),
+              modules: _dataStore.modules,
               isMigrationInstance: true,
             );
       try {
@@ -6026,6 +6027,7 @@ class MigrationManager {
                 dbPath: _dataStore.config.dbPath,
                 dbName: _dataStore.config.dbName,
                 config: _dataStore.config.copyWith(spaceName: space),
+                modules: _dataStore.modules,
                 isMigrationInstance: true,
               );
 
@@ -7283,6 +7285,7 @@ class MigrationManager {
             dbPath: _dataStore.config.dbPath,
             dbName: _dataStore.config.dbName,
             config: _dataStore.config.copyWith(spaceName: space),
+            modules: _dataStore.modules,
             isMigrationInstance: true,
           );
     try {
@@ -7768,6 +7771,7 @@ class MigrationManager {
                   dbPath: _dataStore.config.dbPath,
                   dbName: _dataStore.config.dbName,
                   config: _dataStore.config.copyWith(spaceName: space),
+                  modules: _dataStore.modules,
                   isMigrationInstance: true,
                 );
           try {

@@ -311,6 +311,7 @@ Dart/Flutter'da `ResultStatus` ve `ResultType`, manuel aralık kontrolleri veya 
   | `23001`<br>`devLargeScaleOperationRequired` | Large-scale data operation requires `allowLargeScaleOperation()` (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `23002`<br>`devLargeScaleOperationNotAllowedInTransaction` | Large-scale data operation is not allowed inside a transaction (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `24001`<br>`devEngineIncompatible` | **Kritik**: Motor sürümü uyumsuz | <ul><li>`primaryKey`: `null`</li></ul> |
+  | `24002`<br>`devModuleNotEnabled` | Gerekli ToStore modülü etkin değil (vektör / metin / sparse) | <ul><li>`primaryKey`: `null`</li><li>`target`: Tablo/indeks (varsa)</li><li>`operation`: DDL/yazma/sorgu işlem adı (varsa)</li></ul> |
   | `50003`<br>`sysTransactionLimitExceeded` | İşlem arabelleğindeki veriler bellek baskısı altında güvenli sınırı aşıyor (Sistem Hatası) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `50004`<br>`sysMigrationBatchExecutionFailed` | Toplu geçiş yürütmesi başarısız oldu (Sistem Hatası) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `51001`<br>`sysTimeoutLockAcquisition` | Kilit alma zaman aşımı (Sistem Hatası) | <ul><li>`primaryKey`: Hedef anahtar (varsa)</li><li>`target`: Kilit kaynak kimliği</li><li>`operation`: `"acquire"`</li></ul> |
@@ -502,6 +503,7 @@ Tam durum yönlendirmesi ve ayrıştırması için aşağıdaki tabloya bakın:
 | **23001** | `DEV_LARGE_SCALE_OPERATION_REQUIRED` | `ResultType.devLargeScaleOperationRequired` | Geliştirici Hatası | Large-scale data operation requires `allowLargeScaleOperation()` to prevent OOM |
 | **23002** | `DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION` | `ResultType.devLargeScaleOperationNotAllowedInTransaction` | Developer Error | Large-scale data operation is not allowed inside a transaction |
 | **24001** | `DEV_ENGINE_INCOMPATIBLE` | `ResultType.devEngineIncompatible` | Geliştirici Hatası | **Kritik**: Motor sürümü uyumsuz |
+| **24002** | `DEV_MODULE_NOT_ENABLED` | `ResultType.devModuleNotEnabled` | Geliştirici Hatası | Gerekli ToStore modülü etkin değil (vektör / metin / sparse) |
 | **30000** | `DEV_INVALID_SCHEMA` | `ResultType.devInvalidSchema` | Geliştirici Hatası | Geçersiz tablo şeması tanımı |
 | **30001** | `DEV_INVALID_SCHEMA_TABLE_NAME` | `ResultType.devInvalidSchemaTableName` | Geliştirici Hatası | Tablo adı doğrulaması başarısız |
 | **30002** | `DEV_INVALID_SCHEMA_FIELD_NAME` | `ResultType.devInvalidSchemaFieldName` | Geliştirici Hatası | Alan adı doğrulaması başarısız |

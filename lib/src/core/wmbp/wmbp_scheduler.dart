@@ -1,10 +1,13 @@
 import 'dart:typed_data';
 
+import '../../model/wmbp_hit.dart';
 import '../compute/yield_controller.dart';
 import 'wmbp_constants.dart';
 import 'wmbp_score.dart';
 import 'wmbp_swar.dart';
 import 'wmbp_window.dart';
+
+export '../../model/wmbp_hit.dart' show WmbpHit;
 
 /// One compiled query term.
 class WmbpQueryTerm {
@@ -20,21 +23,6 @@ class WmbpQueryTerm {
     required this.termId,
     required this.weightMilli,
     this.groupId = 0,
-  });
-}
-
-/// One ranked hit. [score] is normalized against the best raw score in the set.
-class WmbpHit {
-  final String primaryKey;
-  final int docId;
-  final int rawUnits;
-  final double score;
-
-  const WmbpHit({
-    required this.primaryKey,
-    required this.docId,
-    required this.rawUnits,
-    required this.score,
   });
 }
 

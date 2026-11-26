@@ -3,7 +3,10 @@ import 'dart:typed_data';
 import '../../handler/logger.dart';
 import '../../model/table_schema.dart';
 import '../compute/compute_manager.dart';
-import '../ngh/vector_score_calibrator.dart';
+import '../../interface/vector_engine_port.dart';
+import '../../model/db_exception.dart';
+import '../../model/result_status.dart';
+import '../../model/result_type.dart';
 import 'query_condition.dart';
 
 // Matches are based on a > b, so 1 means a > b, -1 means a < b, 0 means a == b
@@ -717,18 +720,26 @@ class ConditionRecordMatcher {
           final corpusSize = (compareValue['corpusSize'] as num?)?.toInt() ?? 0;
           final mu = (compareValue['nullFloorMu'] as num?)?.toDouble();
           final dEff = (compareValue['nullFloorDEff'] as num?)?.toDouble();
-          final calibration = VectorScoreCalibrator.forQuery(
-            recordVec.length,
-            corpusSize,
-            mu: mu,
-            dEff: dEff,
-          );
-          final scored = VectorScoreCalibrator.evaluate(
+          final evaluator = VectorEnginePort.scoreEvaluator;
+          if (evaluator == null) {
+            throw DbException([
+              GeneralStatus(
+                type: ResultType.devModuleNotEnabled,
+                message:
+                    'Vector retrieval module is required for vector similarity matching. '
+                    'Use ToStoreModules.vector (or omit modules for ToStoreModules.all).',
+              ),
+            ]);
+          }
+          final scored = evaluator(
             metric: metric,
+            dimensions: recordVec.length,
+            corpusSize: corpusSize,
+            nullFloorMu: mu,
+            nullFloorDEff: dEff,
             innerProduct: dot,
             querySquaredNorm: normB,
             candidateSquaredNorm: normA,
-            calibration: calibration,
           );
           if (distanceThreshold != null &&
               scored.distance > distanceThreshold) {

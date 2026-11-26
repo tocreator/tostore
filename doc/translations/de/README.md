@@ -33,14 +33,14 @@
 - [Why ToStore](#why-tostore) | [Hauptmerkmale](#key-features) | [Installationsanleitung](#installation) | [KV-Modus](#quick-start-kv) | [Tabellenmodus](#quick-start-table) | [Speichermodus](#quick-start-memory)
 - [Schemadefinition](#schema-definition) | [Verteilte Architektur](#distributed-architecture) | [Kaskadierende Fremdschlüssel](#foreign-keys) | [Mobil/Desktop](#mobile-integration) | [Server/Agent](#server-integration) | [Primärschlüsselalgorithmen](#primary-key-examples)
 - [Erweiterte Abfragen (JOIN)](#query-advanced) | [Aggregation & Statistik](#aggregation-stats) | [Komplexe Logik (Abfragebedingung)](#query-condition) | [Reaktive Abfrage (beobachten)](#reactive-query) | [Streaming-Anfrage](#streaming-query)
-- [Fortgeschrittenes KV](#kv-advanced) | [Stapeloperationen](#bulk-operations) | [Wiederherstellungsgarantie](#recovery-durability) | [Hybridabruf (dicht / sparse / Text)](#hybrid-advanced) | [TTL auf Tabellenebene](#ttl-config) | [Kapazitätsbereinigung](#capacity-eviction) | [Effiziente Paginierung](#query-pagination) | [Speicher-Sonde und synchrone Abfrage (peek)](#query-peek) | [Abfrage-Cache](#query-cache) | [Atomare Ausdrücke](#atomic-expressions) | [Transaktionen](#transactions)
-- [Administration](#database-maintenance) | [Sicherheitskonfiguration](#security-config) | [Fehlerbehandlung](#error-handling) | [Leistung und Diagnose](#performance) | [Mitwirken](#contribute) | [KI-Assistenten](#for-ai-coding-assistants)
+- [Fortgeschrittenes KV](#kv-advanced) | [Stapeloperationen](#bulk-operations) | [Wiederherstellungsgarantie](#recovery-durability) | [Hybridabruf (dicht / sparse / Volltext)](#hybrid-advanced) | [TTL auf Tabellenebene](#ttl-config) | [Kapazitätsbereinigung](#capacity-eviction) | [Effiziente Paginierung](#query-pagination) | [Speicher-Sonde und synchrone Abfrage (peek)](#query-peek) | [Abfrage-Cache](#query-cache) | [Atomare Ausdrücke](#atomic-expressions) | [Transaktionen](#transactions)
+- [Administration](#database-maintenance) | [Sicherheitskonfiguration](#security-config) | [App-Größenoptimierung](#bundle-size) | [Fehlerbehandlung](#error-handling) | [Leistung und Diagnose](#performance) | [Mitwirken](#contribute) | [KI-Assistenten](#for-ai-coding-assistants)
 
 ## <a id="why-tostore"></a>Warum ToStore wählen?
 
-ToStore ist eine moderne Daten-Engine für die AGI-Ära und deckt mit einer einheitlichen Architektur lokale, Edge- und Cloud-Szenarien ab. Sie vereint relationale strukturierte Daten, Key-Value, dichte Vektoren, neuronale Sparse-Vektoren und unstrukturierten Text; mit integrierter Volltextsuche (lexikalischer Abruf), Vektorsuche, neuronalem Sparse-Abruf und multimodaler Hybrid-Suche (mehrwegige Recall-Fusion). Operations- und Abrufleistung sind logisch vom Datenumfang entkoppelt — selbst ein gewöhnlicher Edge-Einzelknoten trägt ultragroße Datenmengen, die Kapazität wird durch den Festplattenspeicher bestimmt.
+ToStore ist eine moderne Daten-Engine für die AGI-Ära und deckt mit einer einheitlichen Architektur lokale, Edge- und Cloud-Szenarien ab. Sie vereint relationale strukturierte Daten, Key-Value, dichte Vektoren, neuronale Sparse-Vektoren und unstrukturierten Text; mit integrierter Volltextsuche (lexikalischer Abruf), Vektorsuche, neuronalem Sparse-Abruf und multimodaler Hybrid-Suche — Fusion von semantischer Assoziation und präzisem Faktenabruf. Operations- und Abrufleistung sind logisch vom Datenumfang entkoppelt — selbst ein gewöhnlicher Edge-Einzelknoten trägt ultragroße Datenmengen, die Kapazität wird durch den Festplattenspeicher bestimmt.
 
-Runtime-Modellierung und nicht-blockierende Ausführungspfade halten die Architekturentwicklung stets online: deklarative Schemaänderungen, Schlüsselrotation und massives Daten-Refactoring erfolgen ohne Ausfallzeit. Unterstützt Tabellenerstellung zur Laufzeit, dynamische Speicherevolution sowie automatisiertes O&M, autonome Evolution und kontinuierliche Iteration — ohne Dienstunterbrechung. Enterprise-Fähigkeiten umfassen ACID-Transaktionen, komplexe relationale Abfragen (JOINs, kaskadierende Fremdschlüssel), TTL auf Tabellenebene, Kapazitäts-Eviction (FIFO / LRU), Aggregationen, atomare Ausdrücke, Verschlüsselung, Multi-Space-Isolierung mit globalem Sharing, Selbstheilung und ein standardisiertes Statuscode-Protokoll — für hochparallele Workloads, Sandbox-Simulation und Multi-Tenant-Szenarien, und natürlich passend zu Agenten-Anforderungen an Gedächtnismetabolismus, kognitive Subjektisolation, deterministisches Feedback und Selbstkorrektur.
+Runtime-Modellierung und nicht-blockierende Ausführungspfade halten die Architekturentwicklung stets online: deklarative Schemaänderungen, Schlüsselrotation und massives Daten-Refactoring erfolgen ohne Ausfallzeit. Unterstützt agentengesteuerte autonome Modellierung und dynamische Speicherevolution sowie automatisiertes O&M, autonome Evolution und kontinuierliche Iteration — ohne Dienstunterbrechung. Enterprise-Fähigkeiten umfassen ACID-Transaktionen, komplexe relationale Abfragen (JOINs, kaskadierende Fremdschlüssel), TTL auf Tabellenebene, Kapazitäts-Eviction (FIFO / LRU), Aggregationen, atomare Ausdrücke, Verschlüsselung, Multi-Space-Isolierung mit globalem Sharing, Selbstheilung und ein standardisiertes Statuscode-Protokoll — für hochparallele Workloads, Sandbox-Simulation und Multi-Tenant-Szenarien, und natürlich passend zu Agenten-Anforderungen an Gedächtnismetabolismus, kognitive Subjektisolation und kollektives Wissens-Sharing, deterministisches Feedback und Selbstkorrektur.
 
 Mit dem Einzug immersiver Open Worlds, Mixed Reality und immer verfügbarer Companion-Agenten reicht die Rechenleistung bis zum Endgerät: Terminals werden intelligente Knoten für lokale Generierung, Umgebungswahrnehmung, Echtzeitentscheidungen und Datenkollaboration. Traditionelle Datenbanken erfüllen selten zugleich niedrige Latenz, hohe Verfügbarkeit, Offline-First und Online-Evolution. ToStore entstand dafür — mit Self-Routing-Knotenarchitektur und mehreren verteilten Primärschlüsselalgorithmen sind Knoten hochautonom und elastisch horizontal skalierbar. Sofort als lokaler Standalone-Engine nutzbar oder weiterentwickelbar zu Cloud-Mehrknoten-Clustern mit Edge–Cloud-Kollaboration — Datenbasis für multimodale Interaktion, Kurz- und Langzeitgedächtnis, RAG, lokale Wissensbasen, räumliche Modellierung und autonome Edge-Zusammenarbeit.
 
@@ -355,7 +355,7 @@ Sie können allgemeine Validierungsregeln direkt in `FieldSchema` schreiben und 
 - `createIndex`: Erstellen Sie Indizes für Hochfrequenzfilterung, Sortierung oder Beziehungen
 - `fieldId` / `tableId`: Unterstützt die Umbenennungserkennung für Felder und Tabellen während der Migration
 
-Darüber hinaus erstellt `unique: true` automatisch einen eindeutigen Einzelfeldindex. `createIndex: true` und Fremdschlüssel erstellen automatisch normale Einzelfeldindizes. Verwenden Sie `indexes`, wenn Sie zusammengesetzte Indizes, benannte Indizes oder Text- / Sparse- / Vektor-Abrufindizes benötigen.
+Darüber hinaus erstellt `unique: true` automatisch einen eindeutigen Einzelfeldindex. `createIndex: true` und Fremdschlüssel erstellen automatisch normale Einzelfeldindizes. Verwenden Sie `indexes`, wenn Sie zusammengesetzte Indizes, benannte Indizes oder Volltext- / Sparse- / Vektor-Abrufindizes benötigen. Stärken und typische Szenarien siehe [Welchen Index wählen](#hybrid-advanced).
 
 ### <a id="schema-evolution"></a>Schemaentwicklung (Schema Evolution)
 
@@ -734,11 +734,21 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 ```
 
 
-### <a id="hybrid-advanced"></a>Vektor-, Text- und Hybridabruf
+### <a id="hybrid-advanced"></a>Vektor-, Volltext- und Hybridabruf
 
-Lexikalischer Textabruf, dichter Vektorabruf und neuronaler Sparse-Abruf teilen sich eine Abfragekette (`matchText` / `matchVector` / `matchSparse`): kombinieren Sie sie mit strukturierten Prädikaten in derselben Kette oder fusionieren Sie mehrere Recall-Zweige. Scores und Kanaldiagnosen werden in `QueryResult.retrieval` zurückgegeben und sind 1:1 auf `data`-Zeilen ausgerichtet. Wenn nur Primärschlüssel und Scores nötig sind, bevorzugen Sie `.select(['id'])` (oder Ihren PK-Feldnamen), damit die Engine keine vollständigen Tabellenzeilen materialisiert — sonst lädt der Hybridabruf komplette Datensätze (inkl. großer Embeddings) und der Durchsatz kann stark sinken. Für dediziertes ANN ohne Filter oder Fusion liefert `db.vectorSearch(...)` mit demselben Kernsuchpfad `List<VectorSearchResult>` (Primärschlüssel + Score).
+Volltextsuche (lexikalischer Abruf), dichter Vektorabruf und neuronaler Sparse-Abruf teilen sich eine Abfragekette (`matchText` / `matchVector` / `matchSparse`): kombinieren Sie sie mit strukturierten Prädikaten in derselben Kette oder fusionieren Sie mehrere Recall-Zweige. Scores und Kanaldiagnosen werden in `QueryResult.retrieval` zurückgegeben und sind 1:1 auf `data`-Zeilen ausgerichtet. Wenn nur Primärschlüssel und Scores nötig sind, bevorzugen Sie `.select(['id'])` (oder Ihren PK-Feldnamen), damit die Engine keine vollständigen Tabellenzeilen materialisiert — sonst lädt der Hybridabruf komplette Datensätze (inkl. großer Embeddings) und der Durchsatz kann stark sinken. Für dediziertes ANN ohne Filter oder Fusion liefert `db.vectorSearch(...)` mit demselben Kernsuchpfad `List<VectorSearchResult>` (Primärschlüssel + Score).
 
-**Suchsichtbarkeit**: Nach erfolgreichem Insert/Update/Delete sind normale Indizes, Textindizes und Sparse-Indizes sofort suchbar. Die Sichtbarkeit der Vektorsuche steuert `ReadConsistency` (pro Abfrage `consistency`, oder global über `DataStoreConfig.defaultVectorReadConsistency`, Standard `auto`): nach seltenen oder kleinen Schreibvorgängen bleiben neue Vektoren sofort suchbar; bei anhaltend hoher Schreibfrequenz oder großen Batches priorisiert `auto` den Suchdurchsatz, und neue Daten werden nach Abschluss der Hintergrundsynchronisierung sichtbar. Nutzen Sie `strong`, wenn jede neueste Schreiboperation sofort suchbar sein muss, oder `eventual`, wenn nur synchronisierte Indexdaten durchsucht werden sollen.
+**Welchen Index wählen**:
+
+| Index | Stärken | Typische Szenarien |
+| :--- | :--- | :--- |
+| Regulärer Index (B-tree) | Feldgleichheit / Präfix / Bereich | Statusfilter, PK/FK, Sortierung und Joins |
+| Volltextindex (lexikalisch, `IndexType.text`) | Schlüsselwort-/Termtreffer innerhalb des Texts (ohne Embedding) | In-App-Suche, On-Device-Gedächtnisabruf, exakter Termkanal für RAG |
+| Dichter Vektorindex (`IndexType.vector`) | Semantische Ähnlichkeit, Paraphrasen | Semantische Suche, allgemeine RAG-Nachbarn |
+| Neuraler Sparse-Index (`IndexType.sparse`) | Gewichtete Sparse-Semantik, eher interpretierbar | Sparse-Abruf; Mischung mit Volltext / dicht |
+| Hybrid (mehrere Wege in einer Kette) | Präzise Keyword-Treffer + semantische Absicherung | Produktions-RAG, Wissensbasen ohne Fehltreffer |
+
+**Suchsichtbarkeit**: Nach erfolgreichem Insert/Update/Delete sind normale Indizes, Volltextindizes und Sparse-Indizes sofort suchbar. Die Sichtbarkeit der Vektorsuche steuert `ReadConsistency` (pro Abfrage `consistency`, oder global über `DataStoreConfig.defaultVectorReadConsistency`, Standard `auto`): nach seltenen oder kleinen Schreibvorgängen bleiben neue Vektoren sofort suchbar; bei anhaltend hoher Schreibfrequenz oder großen Batches priorisiert `auto` den Suchdurchsatz, und neue Daten werden nach Abschluss der Hintergrundsynchronisierung sichtbar. Nutzen Sie `strong`, wenn jede neueste Schreiboperation sofort suchbar sein muss, oder `eventual`, wenn nur synchronisierte Indexdaten durchsucht werden sollen.
 
 ```dart
 await db.createTables([
@@ -771,7 +781,7 @@ await db.createTables([
       ),
     ],
     indexes: [
-      IndexSchema(fields: ['content'], type: IndexType.text), // Lexical text index
+      IndexSchema(fields: ['content'], type: IndexType.text), // Volltextindex (lexikalisch)
       IndexSchema(fields: ['features'], type: IndexType.sparse), // Neural sparse index
       IndexSchema(
         fields: ['embedding'],
@@ -789,7 +799,7 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Lexical text retrieval (engine tokenizes TextQuery.text;
+// 1) Volltextsuche (lexikalisch; engine tokenizes TextQuery.text;
 //    or use pre-tokenized TextQuery.terms / termsWeighted)
 final textHits = await db
     .query('documents')
@@ -857,7 +867,7 @@ final ann = await db.vectorSearch(
 
 | Kanal | Feldtyp | Index | Abfrage-API | Abfragewert |
 | :--- | :--- | :--- | :--- | :--- |
-| Lexikalischer Text | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
+| Volltext (lexikalisch) | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
 | Neuronal sparse | `DataType.sparse` | `IndexType.sparse` | `matchSparse` / `orMatchSparse` | `SparseVectorData` |
 | Dichter Vektor | `DataType.vector` | `IndexType.vector` | `matchVector` / `orMatchVector` | `VectorData` usw. |
 
@@ -1933,6 +1943,35 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="bundle-size"></a>App-Größenoptimierung (Module nach Bedarf)
+
+Standardmäßig verwenden `ToStore.open()` und `ToStore.memory()` die Voreinstellung `ToStoreModules.all` und aktivieren strukturierte Tabellen, KV, Vektorsuche, Volltextsuche und neuronale Sparse-Suche sofort einsatzbereit. Zusammen beanspruchen Vektor-, Volltext- und Sparse-Indizes nur etwa **1 ~ 1,3 MB** zusätzlich (pro ABI als Richtwert), sodass die meisten Anwendungen direkt die Standardkonfiguration verwenden können.
+
+Bei sehr strengen Anforderungen an die Paketgröße können Sie an **allen** `ToStore.open()`- / `ToStore.memory()`-Aufrufstellen im Projekt eine kompaktere `ToStoreModules`-Voreinstellung übergeben. In Release-Builds auf allen Plattformen (Android, iOS, macOS, Windows, Linux, HarmonyOS, Web) werden nicht aktivierte Suchmodule automatisch entfernt:
+
+| Voreinstellung | Enthaltene Funktionen |
+| :--- | :--- |
+| `ToStoreModules.all` (Standard) | Strukturierte Tabellen + KV + Vektor + Volltext + Sparse |
+| `ToStoreModules.core` | Nur strukturierte Tabellen + KV (kleinste Größe) |
+| `ToStoreModules.vector` | Strukturierte Tabellen + KV + Vektorsuche |
+| `ToStoreModules.textSparse` | Strukturierte Tabellen + KV + Volltext + Sparse |
+| `presetA + presetB` | Beliebige Teilmengen frei mit `+` kombinieren |
+
+```dart
+// Nur strukturierte Tabellen + KV (ungenutzte Suchmodule werden im Release-Build entfernt)
+final db = await ToStore.open(
+  dbPath: appDbPath,
+  modules: ToStoreModules.core,
+);
+
+// Nach Bedarf aktivieren und kombinieren:
+// modules: ToStoreModules.vector
+// modules: ToStoreModules.textSparse
+// modules: ToStoreModules.vector + ToStoreModules.textSparse
+```
+
+> **Hinweis**: Beim Erstellen, Schreiben oder Abfragen eines deaktivierten Vektor-, Volltext- oder Sparse-Index wirft ToStore sofort eine eindeutige `DbException` (`ResultType.devModuleNotEnabled`).
 
 ---
 

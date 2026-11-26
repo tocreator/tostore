@@ -33,14 +33,14 @@
 - [ストアする理由](#why-tostore) | 【主な特長】(#key-features) | [インストールガイド](#installation) | [KVモード](#quick-start-kv) | [テーブルモード](#quick-start-table) | [メモリーモード](#quick-start-memory)
 - [スキーマ定義](#schema-definition) | [分散アーキテクチャ](#distributed-architecture) | [カスケード外部キー](#foreign-keys) | [モバイル/デスクトップ](#mobile-integration) | [サーバー/エージェント](#server-integration) | [主キーのアルゴリズム](#primary-key-examples)
 - [高度なクエリ (JOIN)](#query-advanced) | [集計と統計](#aggregation-stats) | [複雑なロジック(QueryCondition)](#query-condition) | [リアクティブクエリ (監視)](#reactive-query) | [ストリーミングクエリ](#streaming-query)
-- [KV高度な操作](#kv-advanced) | [一括操作](#bulk-operations) | [リカバリ保証](#recovery-durability) | [ハイブリッド検索（密 / 疎 / テキスト）](#hybrid-advanced) | [テーブルレベル TTL](#ttl-config) | [容量エビクション](#capacity-eviction) | [効率的なページネーション](#query-pagination) | [メモリプローブと同期検索 (peek)](#query-peek) | [クエリキャッシュ](#query-cache) | [原子式](#atomic-expressions) | 【取引】(#transactions)
-- [管理](#database-maintenance) | [セキュリティ設定](#security-config) | [エラー処理](#error-handling) | [パフォーマンスと診断](#performance) | [貢献](#contribute) | [AI コーディング支援](#for-ai-coding-assistants)
+- [KV高度な操作](#kv-advanced) | [一括操作](#bulk-operations) | [リカバリ保証](#recovery-durability) | [ハイブリッド検索（密 / 疎 / 全文）](#hybrid-advanced) | [テーブルレベル TTL](#ttl-config) | [容量エビクション](#capacity-eviction) | [効率的なページネーション](#query-pagination) | [メモリプローブと同期検索 (peek)](#query-peek) | [クエリキャッシュ](#query-cache) | [原子式](#atomic-expressions) | 【取引】(#transactions)
+- [管理](#database-maintenance) | [セキュリティ設定](#security-config) | [アプリサイズ最適化](#bundle-size) | [エラー処理](#error-handling) | [パフォーマンスと診断](#performance) | [貢献](#contribute) | [AI コーディング支援](#for-ai-coding-assistants)
 
 ## <a id="why-tostore"></a>ToStore を選ぶ理由
 
-ToStore は AGI 時代に向けたモダンなデータエンジンであり、一体型アーキテクチャでローカル・エッジ・クラウドをカバーします。関係型の構造化データ、キーバリュー、密ベクトル、ニューラル疎ベクトル、非構造化テキストを統一的に扱い、全文検索（語彙検索）、ベクトル検索、ニューラル疎検索、およびマルチモーダルなハイブリッド検索（多路リコール融合）を内蔵します。操作・検索性能をデータ規模から論理的に切り離し、一般的なエッジ単機でも超大規模データを支えられ、容量はディスク容量で決まります。
+ToStore は AGI 時代に向けたモダンなデータエンジンであり、一体型アーキテクチャでローカル・エッジ・クラウドをカバーします。関係型の構造化データ、キーバリュー、密ベクトル、ニューラル疎ベクトル、非構造化テキストを統一的に扱い、全文検索（語彙検索）、ベクトル検索、ニューラル疎検索、およびマルチモーダルなハイブリッド検索——意味的連想と精確な事実検索の融合——を内蔵します。操作・検索性能をデータ規模から論理的に切り離し、一般的なエッジ単機でも超大規模データを支えられ、容量はディスク容量で決まります。
 
-ランタイムモデリングと非ブロッキング実行パスにより、アーキテクチャの進化は常にオンラインです。宣言的スキーマ変更、鍵ローテーション、大規模データリファクタリングはすべて無停止で完了します。ランタイムでのテーブル作成、動的なメモリ進化、自動運用・自律進化・継続的イテレーションを支え、サービスは中断しません。ACID トランザクション、複雑な関係クエリ（JOIN、カスケード外部キー）、テーブルレベル TTL、容量淘汰（FIFO / LRU）、集計、アトミック式、暗号化、マルチスペース分離とグローバル共有、自己修復、標準化ステータスコードプロトコルなどエンタープライズ級能力を備え、高並行業務、サンドボックス検証、マルチテナントに対応しつつ、エージェントの記憶代謝、主体認知の隔離、確定的フィードバック、自己訂正といった基盤要件にも自然に適合します。
+ランタイムモデリングと非ブロッキング実行パスにより、アーキテクチャの進化は常にオンラインです。宣言的スキーマ変更、鍵ローテーション、大規模データリファクタリングはすべて無停止で完了します。エージェント主導の自律モデリングと動的なメモリ進化、ならびに自動運用・自律進化・継続的イテレーションを支え、サービスは中断しません。ACID トランザクション、複雑な関係クエリ（JOIN、カスケード外部キー）、テーブルレベル TTL、容量淘汰（FIFO / LRU）、集計、アトミック式、暗号化、マルチスペース分離とグローバル共有、自己修復、標準化ステータスコードプロトコルなどエンタープライズ級能力を備え、高並行業務、サンドボックス検証、マルチテナントに対応しつつ、エージェントの記憶代謝、主体認知の隔離と集団知識の共有、確定的フィードバック、自己訂正といった基盤要件にも自然に適合します。
 
 没入型オープンワールド、虚実融合、常時伴走エージェントなどのフロンティア領域が現実化するにつれ、計算は端末側へ延び、端末は局所生成・環境認識・リアルタイム意思決定・データ連携を担う知能ノードになります。従来のデータベースは低遅延・高可用性・オフライン優先・オンライン進化を同時に満たしにくい——そのために生まれたのが ToStore です。Self-Routing 分散ノードアーキテクチャと複数の分散主キーアルゴリズムを内蔵し、ノードは高度に自律し弾性的に水平拡張できます。ローカル独立エンジンとしてすぐに使え、クラウドのマルチノードクラスタやエッジ・クラウド連携へも進化でき、マルチモーダル対話、短長期メモリ、RAG、ローカル知識ベース、空間モデリング、エッジ自律連携などのデータ基盤となります。
 
@@ -355,7 +355,7 @@ const appSchemas = [userSchema];
 - `createIndex`: 高頻度のフィルタリング、並べ替え、または関係のためのインデックスを作成します。
 - `fieldId` / `tableId`: 移行中のフィールドおよびテーブルの名前変更検出を支援します。
 
-さらに、`unique: true` は単一フィールドの一意のインデックスを自動的に作成します。 `createIndex: true` と外部キーは、単一フィールドの通常のインデックスを自動的に作成します。複合インデックス、名前付きインデックス、またはテキスト / 疎 / ベクトル検索インデックスが必要な場合は、`indexes` を使用します。
+さらに、`unique: true` は単一フィールドの一意のインデックスを自動的に作成します。 `createIndex: true` と外部キーは、単一フィールドの通常のインデックスを自動的に作成します。複合インデックス、名前付きインデックス、または全文 / 疎 / ベクトル検索インデックスが必要な場合は、`indexes` を使用します。各インデックスの得意分野は [どのインデックスを使うか](#hybrid-advanced) を参照。
 
 ### <a id="schema-evolution"></a>スキーマの進化 (Schema Evolution)
 
@@ -734,11 +734,21 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 ```
 
 
-### <a id="hybrid-advanced"></a>ベクトル、テキスト、ハイブリッド検索
+### <a id="hybrid-advanced"></a>ベクトル、全文、ハイブリッド検索
 
-語彙テキスト検索・密ベクトル検索・ニューラル疎検索は同一のクエリチェーン（`matchText` / `matchVector` / `matchSparse`）を共有します。同一チェーン上で構造化条件と組み合わせることも、多路融合することもできます。スコアとチャネル診断は `QueryResult.retrieval` で返され、`data` 行と 1:1 で対応します。主キーとスコアだけが必要な場合は `.select(['id'])`（または PK フィールド名）を優先し、エンジンが表側の完全行マテリアライズをスキップできるようにしてください。省略するとハイブリッド検索は完全レコード（大きな embedding を含む）を読み込み、スループットが大きく低下することがあります。フィルタや融合が不要な専用 ANN では、同じコア検索パスで `db.vectorSearch(...)` が `List<VectorSearchResult>`（主キー + スコア）を返します。
+全文検索（語彙検索）・密ベクトル検索・ニューラル疎検索は同一のクエリチェーン（`matchText` / `matchVector` / `matchSparse`）を共有します。同一チェーン上で構造化条件と組み合わせることも、多路融合することもできます。スコアとチャネル診断は `QueryResult.retrieval` で返され、`data` 行と 1:1 で対応します。主キーとスコアだけが必要な場合は `.select(['id'])`（または PK フィールド名）を優先し、エンジンが表側の完全行マテリアライズをスキップできるようにしてください。省略するとハイブリッド検索は完全レコード（大きな embedding を含む）を読み込み、スループットが大きく低下することがあります。フィルタや融合が不要な専用 ANN では、同じコア検索パスで `db.vectorSearch(...)` が `List<VectorSearchResult>`（主キー + スコア）を返します。
 
-**検索可視性**：挿入/更新/削除が成功を返した直後、通常インデックス・テキストインデックス・疎インデックスは即座に検索可能です。ベクトル検索の可視性は `ReadConsistency` で制御します（クエリごとの `consistency`、またはグローバルな `DataStoreConfig.defaultVectorReadConsistency`、既定は `auto`）。低頻度または小規模な書き込み後は新しいベクトルを即時検索でき、持続的な高頻度書き込みや大批量書き込み中は `auto` が検索スループットを優先し、新データはバックグラウンド同期完了後に可視になります。常に即時可視が必要なら `strong`、同期済みインデックスのみを検索するなら `eventual` を使います。
+**どのインデックスを使うか**：
+
+| インデックス | 得意なこと | 典型シナリオ |
+| :--- | :--- | :--- |
+| 通常インデックス（B-tree） | フィールドの等価 / 接頭辞 / 範囲 | 状態フィルタ、PK/FK、ソートと結合 |
+| 全文インデックス（語彙、`IndexType.text`） | テキスト内のキーワード/タームヒット（embedding 不要） | アプリ内検索、端末側メモリ想起、RAG の精確ターム経路 |
+| 密ベクトルインデックス（`IndexType.vector`） | 意味的類似・言い換え | セマンティック検索、汎用 RAG 近傍 |
+| ニューラル疎インデックス（`IndexType.sparse`） | 重み付き疎意味、解釈しやすい | 疎検索；全文/密との併用 |
+| ハイブリッド（同一チェーン多路） | キーワードの精確ヒット + 意味の兜底 | 本番 RAG、取りこぼしを防ぐナレッジベース |
+
+**検索可視性**：挿入/更新/削除が成功を返した直後、通常インデックス・全文インデックス・疎インデックスは即座に検索可能です。ベクトル検索の可視性は `ReadConsistency` で制御します（クエリごとの `consistency`、またはグローバルな `DataStoreConfig.defaultVectorReadConsistency`、既定は `auto`）。低頻度または小規模な書き込み後は新しいベクトルを即時検索でき、持続的な高頻度書き込みや大批量書き込み中は `auto` が検索スループットを優先し、新データはバックグラウンド同期完了後に可視になります。常に即時可視が必要なら `strong`、同期済みインデックスのみを検索するなら `eventual` を使います。
 
 ```dart
 await db.createTables([
@@ -771,7 +781,7 @@ await db.createTables([
       ),
     ],
     indexes: [
-      IndexSchema(fields: ['content'], type: IndexType.text), // Lexical text index
+      IndexSchema(fields: ['content'], type: IndexType.text), // 全文インデックス（語彙）
       IndexSchema(fields: ['features'], type: IndexType.sparse), // Neural sparse index
       IndexSchema(
         fields: ['embedding'],
@@ -789,7 +799,7 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Lexical text retrieval (engine tokenizes TextQuery.text;
+// 1) 全文検索（語彙；engine tokenizes TextQuery.text;
 //    or use pre-tokenized TextQuery.terms / termsWeighted)
 final textHits = await db
     .query('documents')
@@ -857,7 +867,7 @@ final ann = await db.vectorSearch(
 
 | チャネル | フィールド型 | インデックス | クエリ API | クエリ値 |
 | :--- | :--- | :--- | :--- | :--- |
-| 語彙テキスト | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
+| 全文（語彙） | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
 | ニューラル疎 | `DataType.sparse` | `IndexType.sparse` | `matchSparse` / `orMatchSparse` | `SparseVectorData` |
 | 密ベクトル | `DataType.vector` | `IndexType.vector` | `matchVector` / `orMatchVector` | `VectorData` など |
 
@@ -1933,6 +1943,35 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="bundle-size"></a>アプリサイズ最適化（必要な機能のみ有効化）
+
+デフォルトでは、`ToStore.open()` と `ToStore.memory()` は `ToStoreModules.all` を使用し、構造化テーブル・KV・ベクトル検索・全文検索・ニューラルスパース検索をすべてそのまま利用できます。ベクトル・全文・スパースの各インデックスを合わせても追加サイズは **約 1 ~ 1.3 MB**（単一 ABI 目安）程度のため、ほとんどのアプリはデフォルト設定のままで問題ありません。
+
+アプリサイズへの制約が厳しく一部の検索機能が不要な場合は、プロジェクト内の**すべて**の `ToStore.open()` / `ToStore.memory()` 呼び出し箇所に軽量な `ToStoreModules` プリセットを指定してください。全プラットフォーム（Android、iOS、macOS、Windows、Linux、HarmonyOS、Web）の Release ビルドで、無効化された検索機能は自動的に成果物から除外されます：
+
+| プリセット | 含まれる機能 |
+| :--- | :--- |
+| `ToStoreModules.all`（デフォルト） | 構造化テーブル + KV + ベクトル + 全文 + スパース |
+| `ToStoreModules.core` | 構造化テーブル + KV のみ（最小サイズ） |
+| `ToStoreModules.vector` | 構造化テーブル + KV + ベクトル検索 |
+| `ToStoreModules.textSparse` | 構造化テーブル + KV + 全文 + スパース |
+| `presetA + presetB` | `+` で任意のサブセットを自由に組み合わせ |
+
+```dart
+// 構造化テーブル + KV のみ（未使用の検索機能は Release ビルドで自動除外）
+final db = await ToStore.open(
+  dbPath: appDbPath,
+  modules: ToStoreModules.core,
+);
+
+// 必要に応じて有効化・組み合わせ：
+// modules: ToStoreModules.vector
+// modules: ToStoreModules.textSparse
+// modules: ToStoreModules.vector + ToStoreModules.textSparse
+```
+
+> **ヒント**：無効化されたベクトル・全文・スパースインデックスの作成、書き込み、または検索を実行すると、ToStore は即座に明確な `DbException`（`ResultType.devModuleNotEnabled`）を送出します。
 
 ---
 

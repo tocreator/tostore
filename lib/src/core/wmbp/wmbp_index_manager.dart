@@ -17,6 +17,7 @@ import '../../model/sparse_vector_data.dart';
 import '../../model/table_context.dart';
 import '../../model/table_identity.dart';
 import '../../model/table_schema.dart';
+import '../../interface/wmbp_engine_port.dart';
 import '../../model/text_query.dart';
 import '../compute/workload_scheduler.dart';
 import '../compute/yield_controller.dart';
@@ -30,7 +31,7 @@ import 'wmbp_scheduler.dart';
 import 'wmbp_store.dart';
 
 /// Per-index WMBP runtime: pending visibility, seal, and page snapshot I/O.
-class WmbpIndexManager {
+class WmbpIndexManager implements WmbpEnginePort {
   final DataStoreImpl _dataStore;
   final Map<String, WmbpCorpus> _corpora = <String, WmbpCorpus>{};
   final Map<String, Future<WmbpCorpus>> _inFlight =
@@ -40,6 +41,7 @@ class WmbpIndexManager {
 
   WmbpIndexManager(this._dataStore);
 
+  @override
   List<WmbpHit>? searchTextSync({
     required TableContext table,
     required String fieldName,
@@ -56,6 +58,7 @@ class WmbpIndexManager {
     return corpus.searchTextSync(query, topK: topK, operator: operator);
   }
 
+  @override
   Future<List<WmbpHit>> searchText({
     required TableContext table,
     required String fieldName,
@@ -88,6 +91,7 @@ class WmbpIndexManager {
     );
   }
 
+  @override
   List<WmbpHit>? searchSparseSync({
     required TableContext table,
     required String fieldName,
@@ -103,6 +107,7 @@ class WmbpIndexManager {
     return corpus.searchSparseSync(query, topK: topK);
   }
 
+  @override
   Future<List<WmbpHit>> searchSparse({
     required TableContext table,
     required String fieldName,
@@ -123,6 +128,7 @@ class WmbpIndexManager {
     );
   }
 
+  @override
   bool applyChangesSync({
     required TableContext table,
     required TableSchema schema,
@@ -191,6 +197,7 @@ class WmbpIndexManager {
     return true;
   }
 
+  @override
   Future<void> applyChanges({
     required TableContext table,
     required TableSchema schema,
@@ -444,6 +451,7 @@ class WmbpIndexManager {
   /// Prefer [ResourceManager.getIndexCacheSize] (shared with B+Tree). Otherwise
   /// use 30% of the process memory budget, floored at
   /// [WmbpConstants.cacheLruBytes] — the documented WMBP LRU envelope.
+  @override
   int resolveWmbpCacheBudget() {
     final sized = _dataStore.resourceManager?.getIndexCacheSize() ?? 0;
     if (sized > 0) return sized;
@@ -459,6 +467,7 @@ class WmbpIndexManager {
   ///
   /// Sealed TreeCaches (already ledgered) + coarse corpus overlay estimate.
   /// Not exact; ResourceManager OS low-memory path remains the safety net.
+  @override
   int getCurrentCacheSize() {
     var total = 0;
     for (final corpus in _corpora.values) {
@@ -469,6 +478,7 @@ class WmbpIndexManager {
   }
 
   /// Tiered WMBP cache trim across open corpora (stop-on-relief per corpus).
+  @override
   Future<void> evictCaches({
     required double ratio,
     Future<bool> Function()? shouldContinue,
@@ -539,6 +549,7 @@ class WmbpIndexManager {
   }
 
   /// Prewarm every WMBP index on [table] under the shared index budget.
+  @override
   Future<int> prewarmTable(
     TableContext table, {
     PrewarmBudgetLedger? ledger,
@@ -627,6 +638,7 @@ class WmbpIndexManager {
   /// Pages are staged and flushed through the shared batch page-redo log.
   /// Partition range comes from sealed meta (`partitionCountExclusive`),
   /// not a directory walk.
+  @override
   Future<void> rewriteEncryptedPages() async {
     final names = await _dataStore.getTableNames();
     final yc = YieldController(
@@ -735,6 +747,7 @@ class WmbpIndexManager {
   SparseVectorData? _asSparse(dynamic value) =>
       WmbpCorpus.coerceSparseVector(value);
 
+  @override
   void clearTable(TableUid tableUid) {
     final prefix = '${tableUid.value}/';
     _corpora.removeWhere((key, _) => key.startsWith(prefix));
@@ -743,6 +756,7 @@ class WmbpIndexManager {
     _inFlight.removeWhere((key, _) => key.startsWith(prefix));
   }
 
+  @override
   void dropIndex(TableContext table, IndexSchema index) {
     final key = _key(table, index);
     _corpora.remove(key);
@@ -751,6 +765,7 @@ class WmbpIndexManager {
   }
 
   /// Drops a sealed runtime so recovery reloads restored pages.
+  @override
   void invalidateIndex(TableUid tableUid, IndexUid indexUid) {
     if (indexUid.isEmpty) {
       clearTable(tableUid);
@@ -763,6 +778,7 @@ class WmbpIndexManager {
   }
 
   /// Drop every corpus/volume (close / switchSpace teardown).
+  @override
   void clearAll() {
     _corpora.clear();
     _volumes.clear();

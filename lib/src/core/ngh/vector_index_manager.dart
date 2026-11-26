@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../../handler/logger.dart';
 import '../../handler/platform_handler.dart';
+import '../../interface/vector_engine_port.dart';
 import '../../model/buffer_entry.dart';
 import '../../model/global_config.dart';
 import '../../model/index_entry.dart';
@@ -35,7 +36,7 @@ import 'vector_quantizer.dart';
 import 'vector_score_calibrator.dart';
 
 /// Manages all NGH vector indexes for the data store.
-class VectorIndexManager {
+class VectorIndexManager implements VectorEnginePort {
   final DataStoreImpl _dataStore;
 
   /// Soft ceiling on leaf page-redo bytes staged in one apply chunk.
@@ -243,6 +244,7 @@ class VectorIndexManager {
   int resolveVectorLeafCacheBudget() => _resolveVectorLeafCacheBudget();
 
   /// Shared startup ledger for Phase 3 leaf/cluster fill across indexes.
+  @override
   PrewarmBudgetLedger createLeafPrewarmLedger({int? maxBytes}) {
     final leafBudget = _resolveVectorLeafCacheBudget();
     final cap = maxBytes != null ? min(maxBytes, leafBudget) : leafBudget;
@@ -273,6 +275,7 @@ class VectorIndexManager {
   /// leaf I/O layer after a few tens of thousands of inserts. Leaf I/O fill
   /// and search-hot leaves share the dedicated vector budget from
   /// [vectorCacheBudgetRatio].
+  @override
   void syncVectorSearchCacheBudget() {
     final indexBudget = _resolveIndexCacheBudget();
     final vectorBudget = _resolveVectorLeafCacheBudget();
@@ -349,6 +352,7 @@ class VectorIndexManager {
   // =====================================================================
 
   /// O(1) check whether [tableUid] has an activated pending vector overlay.
+  @override
   @pragma('vm:prefer-inline')
   bool hasActivePendingOverlay(TableUid tableUid) =>
       _activePendingTables.isNotEmpty &&
@@ -359,7 +363,7 @@ class VectorIndexManager {
   /// Unactivated tables return immediately in O(1) with zero allocations.
   /// Hydrated overlays that stop being queried and accumulate excessive delta
   /// PKs automatically deactivate to prevent unbounded [dirtyPks] growth.
-  @pragma('vm:prefer-inline')
+  @override
   void notifyPendingPkMutated(TableUid tableUid, String pk) {
     final hasVector =
         _dataStore.tableMetaManager?.hasVectorIndexForUid(tableUid) ?? false;
@@ -399,7 +403,7 @@ class VectorIndexManager {
   /// Record a batch of pending PK mutations for activated vector overlays.
   ///
   /// Non-vector tables return immediately in O(1) with zero allocations.
-  @pragma('vm:prefer-inline')
+  @override
   void notifyPendingBatchMutated(TableUid tableUid, List<String> pks) {
     if (pks.isEmpty) return;
     final hasVector =
@@ -445,7 +449,7 @@ class VectorIndexManager {
   /// and batch-end cleanup where sync searches could otherwise see Disk release
   /// [pk] while the overlay slot is still live (causing duplicate PKs or
   /// evictee slots crowding remaining pending vectors out of topK).
-  @pragma('vm:prefer-inline')
+  @override
   void onPendingPkEvictedSync(TableUid tableUid, String pk) {
     if (_activePendingTables.isEmpty ||
         !_activePendingTables.contains(tableUid)) {
@@ -471,6 +475,7 @@ class VectorIndexManager {
   /// to the zero-overhead unactivated fast path. Otherwise resets fragmented
   /// trees (`needsRebuild`) or runs cooperative tombstone compaction using
   /// [YieldController] so UI frames stay smooth.
+  @override
   Future<void> onPendingEvictionFinishedAsync(
     TableUid tableUid, {
     required bool tableStillHasPending,
@@ -517,6 +522,7 @@ class VectorIndexManager {
   }
 
   /// Destroy all activated pending overlays for [tableUid] (clear/drop/empty).
+  @override
   void onPendingTableCleared(TableUid tableUid) {
     if (_activePendingTables.isEmpty &&
         !_overlaysByTable.containsKey(tableUid)) {
@@ -538,6 +544,7 @@ class VectorIndexManager {
   }
 
   /// Destroy all activated pending overlays across all tables.
+  @override
   void onAllPendingCleared() {
     if (_pendingOverlays.isEmpty && _activePendingTables.isEmpty) return;
     for (final state in _pendingOverlays.values) {
@@ -612,6 +619,7 @@ class VectorIndexManager {
   ///
   /// Extracts vector fields from records, encodes them, inserts into the
   /// NGH graph, and flushes dirty pages to disk -- all batched.
+  @override
   Future<void> writeChanges({
     required TableContext table,
     List<Map<String, dynamic>> inserts = const [],
@@ -871,6 +879,7 @@ class VectorIndexManager {
   /// Pure memory mode never runs the flush pipeline, so [writeChanges] never
   /// lands pages/meta. Callers must gate with
   /// [TableMetaManager.hasVectorIndexes] before entering this branch.
+  @override
   Future<void> applyMemoryChanges({
     required TableContext table,
     List<Map<String, dynamic>> inserts = const [],
@@ -1086,6 +1095,7 @@ class VectorIndexManager {
   /// (default [DataStoreConfig.defaultVectorReadConsistency]). Uncommitted
   /// transaction writes are merged under `auto` / `strong`. When no pending/txn
   /// overlay is used, takes the zero-overhead NGH hot path.
+  @override
   Future<List<VectorSearchResult>> vectorSearch({
     required TableContext table,
     required String fieldName,
@@ -1716,7 +1726,6 @@ class VectorIndexManager {
   }
 
   /// O(1) LRU promotion in [_pendingOverlays] (no-op when already MRU).
-  @pragma('vm:prefer-inline')
   void _touchOverlay(_PendingOverlayState state) {
     state.lastAccessMs = DateTime.now().millisecondsSinceEpoch;
     if (identical(_mruOverlay, state)) return;
@@ -2455,6 +2464,7 @@ class VectorIndexManager {
   /// payload fill runs only when the corpus is within
   /// [prewarmPayloadWorthlessRatio] of the vector budget (unless [navOnly]).
   /// [leafLedger] charges are monotonic so eviction cannot reopen the budget.
+  @override
   Future<int> prewarmVectorIndex(
     TableContext table,
     IndexUid indexUid, {
@@ -2596,6 +2606,7 @@ class VectorIndexManager {
   // =====================================================================
 
   /// Public read of NGH index meta (coalesced disk load).
+  @override
   Future<NghIndexMeta?> getNghIndexMeta(
           TableContext table, IndexUid indexUid) =>
       _loadMeta(table, indexUid);
@@ -2604,6 +2615,7 @@ class VectorIndexManager {
   ///
   /// Used by page-redo Pass2 to preload table records in one batch before
   /// materializing many leaf pages (avoids per-slot B+Tree walks).
+  @override
   List<String> collectLivePksFromPkStructureRedoPayloads(
     Iterable<Uint8List> pkRedoPayloads,
   ) {
@@ -2630,6 +2642,7 @@ class VectorIndexManager {
   /// Prefer this over per-slot [getRecordByPrimaryKey]: one tree walk batch
   /// with leaf grouping + page cache, instead of N cold root-to-leaf IO paths.
   ///
+  @override
   Future<Map<String, Map<String, dynamic>>?> preloadRecordsForPkRedo({
     required TableContext table,
     required IndexUid indexUid,
@@ -2676,6 +2689,7 @@ class VectorIndexManager {
   ///
   /// Pass [recordsByPk] from [preloadRecordsForPkRedo] when materializing many
   /// pages so table IO is shared across the whole Pass2 set.
+  @override
   Future<Uint8List?> materializeLeafPkRedoPage({
     required TableContext table,
     required IndexUid indexUid,
@@ -2918,6 +2932,7 @@ class VectorIndexManager {
   // =====================================================================
 
   /// Deletes all physical vector index files on disk and clears in-memory caches.
+  @override
   Future<void> deletePhysicalIndexArtifacts(
     TableContext table,
     IndexUid indexUid,
@@ -2929,6 +2944,7 @@ class VectorIndexManager {
   }
 
   /// Begins vector index build during migration (sets isBuilding = true).
+  @override
   Future<void> beginIndexBuild(
     TableContext table,
     IndexSchema indexSchema,
@@ -2966,6 +2982,7 @@ class VectorIndexManager {
   }
 
   /// Ends vector index build after migration finishes (sets isBuilding = false).
+  @override
   Future<void> endIndexBuild(
     TableContext table,
     IndexUid indexUid,
@@ -2988,6 +3005,7 @@ class VectorIndexManager {
   ///
   /// If meta is missing (crash before begin finished), falls back to a full
   /// [beginIndexBuild]. Never use btree IndexMeta APIs for vector indexes.
+  @override
   Future<void> ensureIndexBuilding(
     TableContext table,
     IndexSchema indexSchema,
@@ -3010,6 +3028,7 @@ class VectorIndexManager {
   }
 
   /// Empty-table authority: clear artifacts and leave meta with isBuilding=false.
+  @override
   Future<void> resetEmptyIndexMeta(
     TableContext table,
     IndexSchema indexSchema,
@@ -3229,6 +3248,7 @@ class VectorIndexManager {
 
   /// Evict derived pending overlays only (safe in [PersistenceMode.memory],
   /// since overlays are always rebuildable from [BufferTreeStore]).
+  @override
   void evictPendingOverlaysUnderPressure({bool force = false}) {
     if (_pendingOverlays.isEmpty) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -3259,6 +3279,7 @@ class VectorIndexManager {
   }
 
   /// Total estimated cache size (bytes).
+  @override
   int getCurrentCacheSize() {
     return _vectorCache.estimatedSizeBytes +
         _partitionManager.getCurrentPageCacheSize() +
@@ -3276,6 +3297,7 @@ class VectorIndexManager {
   /// nav I/O fill, Mid/leaf-nav working set, and idle derived pending overlays
   /// (rebuildable from BufferTreeStore on next query). Meta is never LRU-trimmed
   /// here (tiny, always needed).
+  @override
   Future<void> evictCache({
     double ratio = 0.3,
     bool force = false,
@@ -3355,6 +3377,7 @@ class VectorIndexManager {
   }
 
   /// Clear all caches for a table.
+  @override
   void clearCacheForTable(TableUid tableUid) {
     final prefix = '${tableUid.value}/';
     _fieldDescriptorCache.removeWhere((k, _) => k.startsWith(prefix));
@@ -3370,6 +3393,7 @@ class VectorIndexManager {
   }
 
   /// Clear all caches for a specific index.
+  @override
   void clearCacheForIndex(TableUid tableUid, IndexUid indexUid) {
     final key = _pendingKey(tableUid, indexUid);
     _knownMissingMetaKeys.remove(key);
@@ -3394,6 +3418,7 @@ class VectorIndexManager {
   }
 
   /// Clear all caches.
+  @override
   Future<void> dispose() async {
     // Wait for all ongoing metadata loading
     if (_metaLoadingFutures.isNotEmpty) {
@@ -3421,6 +3446,7 @@ class VectorIndexManager {
   }
 
   /// Re-encrypt NGH TPG2 pages for key migration (nav/pkmap/leaf).
+  @override
   Future<void> rewriteEncryptedPages(
     TableContext table,
     IndexUid indexUid,
@@ -3671,7 +3697,6 @@ final class _VectorWriteActivityTracker {
     _lastSec = nowSec;
   }
 
-  @pragma('vm:prefer-inline')
   void _advanceTo(int nowSec) {
     if (_lastSec < 0) {
       _lastSec = nowSec;
@@ -3705,7 +3730,6 @@ final class _VectorWriteActivityTracker {
     _lastSec = nowSec;
   }
 
-  @pragma('vm:prefer-inline')
   void recordWrite(int nowSec, {required int rows}) {
     // Fast quiet-period reset: if the table had no writes for at least
     // quietRecoverySec before this new write, treat prior burst history as
@@ -3737,7 +3761,6 @@ final class _VectorWriteActivityTracker {
     _windowBuilds += 1;
   }
 
-  @pragma('vm:prefer-inline')
   bool isSustainedWritePressure({
     required int nowSec,
     required int quietRecoverySec,

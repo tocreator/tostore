@@ -364,7 +364,6 @@ class TreeCache<T> {
   ///
   /// - gd=1: `[groupKey, flatKey]` (table record)
   /// - gd=2: exact group `[k0, k1]` (index meta)
-  @pragma('vm:prefer-inline')
   T? getPoint2(Object? k0, Object? k1, {bool touch = true, bool? updateStats}) {
     final gd = groupDepth;
     final doTouch = _reorderOnTouch && (updateStats ?? touch);
@@ -387,7 +386,6 @@ class TreeCache<T> {
   /// - gd=1: `[groupKey, deep1, deep2]` (table page)
   /// - gd=2: `[k0, k1, flatKey]` (unique index / pq node)
   /// - gd=3: exact group `[k0, k1, k2]`
-  @pragma('vm:prefer-inline')
   T? getPoint3(Object? k0, Object? k1, Object? k2,
       {bool touch = true, bool? updateStats}) {
     final gd = groupDepth;
@@ -417,7 +415,6 @@ class TreeCache<T> {
   ///
   /// - gd=2: `[k0, k1, deep1, deep2]` (index page / non-unique index)
   /// - gd=3: `[k0, k1, k2, flatKey]` (txn unique index / PK slot)
-  @pragma('vm:prefer-inline')
   T? getPoint4(Object? k0, Object? k1, Object? k2, Object? k3,
       {bool touch = true, bool? updateStats}) {
     final gd = groupDepth;
@@ -438,7 +435,6 @@ class TreeCache<T> {
   }
 
   /// Zero-allocation 5-component point lookup (gd=3 deep2: txn index).
-  @pragma('vm:prefer-inline')
   T? getPoint5(
     Object? k0,
     Object? k1,
@@ -468,7 +464,6 @@ class TreeCache<T> {
   T? peekPoint4(Object? k0, Object? k1, Object? k2, Object? k3) =>
       getPoint4(k0, k1, k2, k3, touch: false);
 
-  @pragma('vm:prefer-inline')
   T? peekPoint5(
     Object? k0,
     Object? k1,
@@ -478,7 +473,6 @@ class TreeCache<T> {
   ) =>
       getPoint5(k0, k1, k2, k3, k4, touch: false);
 
-  @pragma('vm:prefer-inline')
   bool containsPoint2(Object? k0, Object? k1) {
     final gd = groupDepth;
     if (gd == 1) {
@@ -493,7 +487,6 @@ class TreeCache<T> {
     return false;
   }
 
-  @pragma('vm:prefer-inline')
   bool containsPoint3(Object? k0, Object? k1, Object? k2) {
     final gd = groupDepth;
     if (gd == 1) {
@@ -513,7 +506,6 @@ class TreeCache<T> {
     return false;
   }
 
-  @pragma('vm:prefer-inline')
   bool containsPoint4(Object? k0, Object? k1, Object? k2, Object? k3) {
     final gd = groupDepth;
     if (gd == 2) {
@@ -529,7 +521,6 @@ class TreeCache<T> {
     return false;
   }
 
-  @pragma('vm:prefer-inline')
   bool containsPoint5(
     Object? k0,
     Object? k1,
@@ -546,7 +537,6 @@ class TreeCache<T> {
   /// High-throughput batch insertion for depth-1 TreeCache with evictionMode=none (e.g. pendingRecordCache).
   ///
   /// Hoists group lookup, bypasses polymorphic checks, and updates totalEntries once.
-  @pragma('vm:prefer-inline')
   void putFlatBatchNone(Object? k0, List<String> keys, List<T> values) {
     if (keys.isEmpty) return;
     final g = _groupOfDepth1Create(k0);
@@ -560,7 +550,6 @@ class TreeCache<T> {
     _totalEntries += newCount;
   }
 
-  @pragma('vm:prefer-inline')
   void putPoint2(Object? k0, Object? k1, T value, {int? size}) {
     final gd = groupDepth;
     if (gd == 1) {
@@ -595,7 +584,6 @@ class TreeCache<T> {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void putPoint3(Object? k0, Object? k1, Object? k2, T value, {int? size}) {
     final gd = groupDepth;
     if (gd == 1) {
@@ -645,7 +633,6 @@ class TreeCache<T> {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void putPoint4(
     Object? k0,
     Object? k1,
@@ -686,7 +673,6 @@ class TreeCache<T> {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void putPoint5(
     Object? k0,
     Object? k1,
@@ -827,7 +813,6 @@ class TreeCache<T> {
     _totalEntries += newCount;
   }
 
-  @pragma('vm:prefer-inline')
   void removePoint2(Object? k0, Object? k1) {
     final gd = groupDepth;
     if (gd == 1) {
@@ -861,7 +846,6 @@ class TreeCache<T> {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void removePoint3(Object? k0, Object? k1, Object? k2) {
     final gd = groupDepth;
     if (gd == 1) {
@@ -909,7 +893,6 @@ class TreeCache<T> {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void removePoint4(Object? k0, Object? k1, Object? k2, Object? k3) {
     final gd = groupDepth;
     if (gd == 2) {
@@ -941,7 +924,6 @@ class TreeCache<T> {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void removePoint5(
     Object? k0,
     Object? k1,
@@ -964,7 +946,6 @@ class TreeCache<T> {
   }
 
   /// Point lookup. [touch]/[updateStats] only matter when [evictionMode] is [lru].
-  @pragma('vm:prefer-inline')
   T? get(dynamic key, {bool touch = true, bool? updateStats}) {
     final k = _keyList(key);
     final gd = groupDepth;
@@ -1043,7 +1024,6 @@ class TreeCache<T> {
     return v;
   }
 
-  @pragma('vm:prefer-inline')
   bool containsKey(dynamic key) {
     final k = _keyList(key);
     final gd = groupDepth;
@@ -1099,7 +1079,6 @@ class TreeCache<T> {
     return group.pointContains(k);
   }
 
-  @pragma('vm:prefer-inline')
   void put(dynamic key, T value, {int? size}) {
     final k = _keyList(key);
     final gd = groupDepth;
@@ -1254,7 +1233,6 @@ class TreeCache<T> {
     cleanup();
   }
 
-  @pragma('vm:prefer-inline')
   void remove(dynamic keyOrPrefix) {
     final k = _keyList(keyOrPrefix);
     final gd = groupDepth;
@@ -1710,7 +1688,6 @@ class TreeCache<T> {
     return typed;
   }
 
-  @pragma('vm:prefer-inline')
   _Group<T> _groupOfDepth1Create(Object? a) {
     if (_fingerDepth == 1 && a == _f0 && _fingerGroup != null) {
       return _fingerGroup!;
@@ -1730,7 +1707,6 @@ class TreeCache<T> {
     return created;
   }
 
-  @pragma('vm:prefer-inline')
   _Group<T>? _groupOfDepth2(Object? a, Object? b) {
     if (_fingerDepth == 2 && a == _f0 && b == _f1) return _fingerGroup;
     final mid = _groupsRoot[a];
@@ -1750,7 +1726,6 @@ class TreeCache<T> {
     return typed;
   }
 
-  @pragma('vm:prefer-inline')
   _Group<T> _groupOfDepth2Create(Object? a, Object? b) {
     if (_fingerDepth == 2 && a == _f0 && b == _f1 && _fingerGroup != null) {
       return _fingerGroup!;
@@ -1777,7 +1752,6 @@ class TreeCache<T> {
     return created;
   }
 
-  @pragma('vm:prefer-inline')
   _Group<T>? _groupOfDepth3(Object? a, Object? b, Object? c) {
     if (_fingerDepth == 3 && a == _f0 && b == _f1 && c == _f2) {
       return _fingerGroup;
@@ -1810,7 +1784,6 @@ class TreeCache<T> {
     return typed;
   }
 
-  @pragma('vm:prefer-inline')
   _Group<T> _groupOfDepth3Create(Object? a, Object? b, Object? c) {
     if (_fingerDepth == 3 &&
         a == _f0 &&
@@ -2876,7 +2849,6 @@ final class _Group<T> {
   }
 
   /// none-mode flat put: no order / size / length-branch tax beyond HashMap.
-  @pragma('vm:prefer-inline')
   bool putFlatNone(Object? suffix, T value) {
     final before = flat.length;
     flat[suffix] = value;
@@ -2913,7 +2885,6 @@ final class _Group<T> {
     return flatLive?.containsKey(suffix) ?? false;
   }
 
-  @pragma('vm:prefer-inline')
   bool putDeep2None(Object? s0, Object? s1, T value) {
     _orderedNeedsPaths = true;
     var d = deep;
@@ -2942,7 +2913,6 @@ final class _Group<T> {
     return true;
   }
 
-  @pragma('vm:prefer-inline')
   bool removeDeep2None(Object? s0, Object? s1) {
     final d = deep;
     if (d == null) return false;
@@ -2964,7 +2934,6 @@ final class _Group<T> {
   }
 
   /// Returns true when [suffix] was newly inserted.
-  @pragma('vm:prefer-inline')
   bool putFlat(Object? suffix, T value, {int sizeBytes = 0}) {
     if (!orderEnabled) {
       return putFlatNone(suffix, value);
@@ -2992,7 +2961,6 @@ final class _Group<T> {
     return true;
   }
 
-  @pragma('vm:prefer-inline')
   bool removeFlat(Object? suffix) {
     if (!orderEnabled) {
       return removeFlatNone(suffix);
@@ -3032,7 +3000,6 @@ final class _Group<T> {
   }
 
   /// Returns true when newly inserted.
-  @pragma('vm:prefer-inline')
   bool putDeep2(Object? s0, Object? s1, T value, {int sizeBytes = 0}) {
     if (!orderEnabled) {
       return putDeep2None(s0, s1, value);
@@ -3068,7 +3035,6 @@ final class _Group<T> {
     return isNew;
   }
 
-  @pragma('vm:prefer-inline')
   bool removeDeep2(Object? s0, Object? s1) {
     if (!orderEnabled) {
       return removeDeep2None(s0, s1);

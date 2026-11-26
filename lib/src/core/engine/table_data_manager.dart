@@ -33,11 +33,11 @@ import '../compute/yield_controller.dart';
 import '../maintenance/crontab_manager.dart';
 import '../maintenance/resource_manager.dart';
 import '../maintenance/weight_manager.dart';
-import '../ngh/vector_index_manager.dart';
+import '../../interface/vector_engine_port.dart';
+import '../../interface/wmbp_engine_port.dart';
 import '../query/query_executor.dart';
 import '../query/value_matcher.dart';
 import '../txn/transaction_context.dart';
-import '../wmbp/wmbp_index_manager.dart';
 import 'data_store_impl.dart';
 
 /// table data manager - schedule data read/write, backup, index update, etc.
@@ -1887,14 +1887,17 @@ class TableDataManager {
     List<Map<String, dynamic>?>? oldRecordsList,
   }) {
     if (records.isEmpty) return null;
+    final schemaMgr = _dataStore.tableMetaManager;
+    if (schemaMgr == null) return null;
+    // O(1): non-vector tables pay only a cache lookup + isNotEmpty.
+    if (!schemaMgr.hasVectorIndexes(schema)) return null;
+    final vectorMgr = _dataStore.requireVectorEngine(
+      tableName: table.tableName,
+      operation: 'writeVectorIndex',
+    );
     if (_dataStore.config.persistenceMode != PersistenceMode.memory) {
       return null;
     }
-    final schemaMgr = _dataStore.tableMetaManager;
-    final vectorMgr = _dataStore.vectorIndexManager;
-    if (schemaMgr == null || vectorMgr == null) return null;
-    // O(1): non-vector tables pay only a cache lookup + isNotEmpty.
-    if (!schemaMgr.hasVectorIndexes(schema)) return null;
 
     return _applyMemoryVectorIndexChangesBody(
       table: table,
@@ -1912,7 +1915,7 @@ class TableDataManager {
     required BufferOperationType operation,
     required List<Map<String, dynamic>> records,
     List<Map<String, dynamic>?>? oldRecordsList,
-    required VectorIndexManager vectorMgr,
+    required VectorEnginePort vectorMgr,
   }) async {
     try {
       switch (operation) {
@@ -1975,9 +1978,12 @@ class TableDataManager {
   }) {
     if (records.isEmpty) return null;
     final schemaMgr = _dataStore.tableMetaManager;
-    final wmbp = _dataStore.wmbpIndexManager;
-    if (schemaMgr == null || wmbp == null) return null;
+    if (schemaMgr == null) return null;
     if (!schemaMgr.hasWmbpIndexes(schema)) return null;
+    final wmbp = _dataStore.requireWmbpEngine(
+      tableName: table.tableName,
+      operation: 'writeTextSparseIndex',
+    );
     if ((operation == BufferOperationType.insert ||
             operation == BufferOperationType.rewrite) &&
         oldRecordsList == null &&
@@ -2037,7 +2043,7 @@ class TableDataManager {
     required BufferOperationType operation,
     required List<Map<String, dynamic>> records,
     List<Map<String, dynamic>?>? oldRecordsList,
-    required WmbpIndexManager wmbp,
+    required WmbpEnginePort wmbp,
   }) async {
     try {
       switch (operation) {
@@ -2099,6 +2105,7 @@ class TableDataManager {
     required String schemaVersion,
     RecoveryDurability? durability,
   }) {
+    _dataStore.assertModulesForTableWrite(table);
     final schema = table.schema;
     final primaryKey = schema.primaryKey;
     final recordId = data[primaryKey]?.toString();
@@ -2294,6 +2301,7 @@ class TableDataManager {
       );
     }
 
+    _dataStore.assertModulesForTableWrite(table);
     final pkName = schema.primaryKey;
     final String? currentTxId =
         transactionId ?? TransactionContext.getCurrentTransactionId();
@@ -2692,7 +2700,6 @@ class TableDataManager {
   }
 
   /// Fast synchronous table record count update when count is already loaded.
-  @pragma('vm:prefer-inline')
   void updateTableRecordCountFast(TableContext table, BufferOperationType op) {
     if (op == BufferOperationType.insert) {
       _tableRecordCounts[table.tableUid] =
@@ -2714,7 +2721,6 @@ class TableDataManager {
   }
 
   /// Pure synchronous batch update of record count cache when count is already loaded.
-  @pragma('vm:prefer-inline')
   void updateTableRecordCountDeltaSync(
     TableContext table, {
     int insertDelta = 0,

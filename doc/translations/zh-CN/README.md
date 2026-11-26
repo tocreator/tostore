@@ -39,15 +39,15 @@
 - [为什么选择ToStore](#why-tostore) | [核心特性](#key-features) | [安装指南](#installation) | [KV模式](#quick-start-kv) | [表模式](#quick-start-table) | [内存模式](#quick-start-memory)
 - [表结构定义](#schema-definition) | [分布式架构](#distributed-architecture) | [级联外键](#foreign-keys) | [移动/桌面端](#mobile-integration) | [服务端/智能体](#server-integration) | [主键算法](#primary-key-examples)
 - [高级查询 (JOIN)](#query-advanced) | [聚合与统计](#aggregation-stats) | [复杂逻辑 (Condition)](#query-condition) | [响应式监听 (watch)](#reactive-query) | [流式查询](#streaming-query)
-- [KV进阶](#kv-advanced) | [批量操作](#bulk-operations) | [恢复保障](#recovery-durability) | [混合检索（稠密 / 稀疏 / 文本）](#hybrid-advanced) | [表级 TTL](#ttl-config) | [容量淘汰](#capacity-eviction) | [高效分页](#query-pagination) | [内存探针与同步检索 (peek)](#query-peek) | [查询缓存](#query-cache) | [原子操作](#atomic-expressions) | [事务](#transactions)
-- [管理维护](#database-maintenance) | [安全配置](#security-config) | [错误处理](#error-handling) | [性能与诊断](#performance) | [欢迎贡献](#contribute) | [AI 编程助手](#for-ai-coding-assistants)
+- [KV进阶](#kv-advanced) | [批量操作](#bulk-operations) | [恢复保障](#recovery-durability) | [混合检索（稠密 / 稀疏 / 全文）](#hybrid-advanced) | [表级 TTL](#ttl-config) | [容量淘汰](#capacity-eviction) | [高效分页](#query-pagination) | [内存探针与同步检索 (peek)](#query-peek) | [查询缓存](#query-cache) | [原子操作](#atomic-expressions) | [事务](#transactions)
+- [管理维护](#database-maintenance) | [安全配置](#security-config) | [包体积优化](#bundle-size) | [错误处理](#error-handling) | [性能与诊断](#performance) | [欢迎贡献](#contribute) | [AI 编程助手](#for-ai-coding-assistants)
 
 
 ## <a id="why-tostore"></a>为什么选择 ToStore？
 
-ToStore 是面向 AGI 时代的现代化数据引擎，以一体化架构覆盖本地、边缘与云端场景。统一承载关系型结构化数据、键值、稠密向量、神经稀疏向量与非结构化文本；内建全文检索（词法检索）、向量检索、神经稀疏检索及多模态混合检索（多路召回融合）。底层将操作及检索性能与数据规模逻辑解耦，在普通边缘单机上也能支撑超大数据规模，承载量由磁盘存储空间决定。
+ToStore 是面向 AGI 时代的现代化数据引擎，以一体化架构覆盖本地、边缘与云端场景。统一承载关系型结构化数据、键值、稠密向量、神经稀疏向量与非结构化文本；内建全文检索（词法检索）、向量检索、神经稀疏检索及多模态混合检索——语义联想与精确事实检索融合。底层将操作及检索性能与数据规模逻辑解耦，在普通边缘单机上也能支撑超大数据规模，承载量由磁盘存储空间决定。
 
-运行态建模与非阻塞执行路径，架构演进全程在线：表结构声明式变更、密钥轮换、海量数据重构均可在线无感完成。支撑运行时建表、动态记忆演化，以及自动化运维、自主演进与持续迭代需求，服务不中断。兼具 ACID 事务、复杂关系查询（JOIN、级联外键）、表级 TTL、容量淘汰（FIFO / LRU）、聚合计算、原子性表达式、加密保护、多空间隔离与全局共享、故障自愈及标准化状态码协议等工业级能力，兼顾高并发业务、沙箱推演、多租户场景，也天然契合智能体对记忆代谢、主体认知隔离、确定性反馈和自纠错的底层诉求。
+运行态建模与非阻塞执行路径，架构演进全程在线：表结构声明式变更、密钥轮换、海量数据重构均可在线无感完成。支撑智能体自主建模与动态记忆演化，以及自动化运维、自主演进与持续迭代需求，服务不中断。兼具 ACID 事务、复杂关系查询（JOIN、级联外键）、表级 TTL、容量淘汰（FIFO / LRU）、聚合计算、原子性表达式、加密保护、多空间隔离与全局共享、故障自愈及标准化状态码协议等工业级能力，兼顾高并发业务、沙箱推演、多租户场景，也天然契合智能体对记忆代谢、主体认知隔离与群体知识共享、确定性反馈和自纠错的底层诉求。
 
 随着沉浸式开放世界、虚实融合、全天候伴生智能体等前沿领域的落地，计算向端侧延伸，终端成为局部生成、环境感知、实时决策与数据协同的智能节点，传统数据库难以同时满足低延迟、高可用、离线优先、在线演进等诉求。ToStore 为此应运而生，内建自寻径分布式节点架构（Self-Routing）与多种分布式主键算法，节点高度自治、可弹性水平扩展——既可作为本地独立引擎开箱即用，也可演进为云端多节点集群与边云协同，为多模态交互、长短期记忆、RAG 检索增强生成、本地知识库、空间建模及边缘自主协同等场景提供数据基座。
 
@@ -369,7 +369,7 @@ const appSchemas = [userSchema];
 - `fieldId` / `tableId`：辅助识别字段或表重命名，便于迁移
 
 
-其中，`unique: true` 会自动生成单字段唯一索引，`createIndex: true` 、外键会自动生成单字段普通索引；`indexes` 更适合定义组合索引、命名索引，以及文本 / 稀疏 / 向量检索索引。
+其中，`unique: true` 会自动生成单字段唯一索引，`createIndex: true` 、外键会自动生成单字段普通索引；`indexes` 更适合定义组合索引、命名索引，以及全文 / 稀疏 / 向量检索索引。各索引擅长场景见 [混合检索 · 选哪个索引](#hybrid-advanced)。
 
 ### <a id="schema-evolution"></a>表结构自动演进 (Schema Evolution)
 
@@ -753,11 +753,21 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 ```
 
 
-### <a id="hybrid-advanced"></a>向量、文本与混合检索
+### <a id="hybrid-advanced"></a>向量、全文与混合检索
 
-词法文本检索、稠密向量检索、神经稀疏检索走同一查询链（`matchText` / `matchVector` / `matchSparse`）：可与结构化条件同链组合，也可多路融合；分数与通道诊断在 `QueryResult.retrieval` 中返回，与 `data` 行一一对应。若只需主键与评分，请优先 `.select(['id'])`（或你的主键字段名），引擎会跳过表侧完整行物化；否则混合检索会回表加载整行（含大体积 embedding），吞吐量可能大幅下降。纯 ANN、无需过滤/融合时，也可用顶层 `db.vectorSearch(...)`，直接返回 `List<VectorSearchResult>`（主键 + 评分），核心检索路径相同。
+全文检索（词法检索）、稠密向量检索、神经稀疏检索走同一查询链（`matchText` / `matchVector` / `matchSparse`）：可与结构化条件同链组合，也可多路融合；分数与通道诊断在 `QueryResult.retrieval` 中返回，与 `data` 行一一对应。若只需主键与评分，请优先 `.select(['id'])`（或你的主键字段名），引擎会跳过表侧完整行物化；否则混合检索会回表加载整行（含大体积 embedding），吞吐量可能大幅下降。纯 ANN、无需过滤/融合时，也可用顶层 `db.vectorSearch(...)`，直接返回 `List<VectorSearchResult>`（主键 + 评分），核心检索路径相同。
 
-**检索可见性**：插入/更新/删除返回成功后，普通索引、文本索引与稀疏索引立即参与检索。向量检索的可见性由 `ReadConsistency` 控制（单次查询的 `consistency`，或全局 `DataStoreConfig.defaultVectorReadConsistency`，默认 `auto`）：低频或小规模写入后新向量仍可立即检索；持续高频或大批量写入期间，`auto` 优先保障检索吞吐，新数据在后台同步完成后可见。需要始终立即可见时用 `strong`；仅检索已同步索引时用 `eventual`。
+**选哪个索引**：
+
+| 索引 | 擅长 | 典型场景 |
+| :--- | :--- | :--- |
+| 普通索引（B-tree） | 字段等值 / 前缀 / 范围 | 状态过滤、主键/外键、排序与关联 |
+| 全文索引（词法，`IndexType.text`） | 文本内关键词/词项命中（无需 embedding） | 站内搜、端侧记忆检索、RAG 精确词项通道 |
+| 稠密向量索引（`IndexType.vector`） | 语义相近、同义改写 | 语义检索、通用 RAG 近邻 |
+| 神经稀疏索引（`IndexType.sparse`） | 带权稀疏语义、偏可解释 | 稀疏检索、与全文/稠密混合 |
+| 混合（同链多路） | 关键词精准命中 + 语义兜底 | 生产 RAG、知识库防漏召 |
+
+**检索可见性**：插入/更新/删除返回成功后，普通索引、全文索引与稀疏索引立即参与检索。向量检索的可见性由 `ReadConsistency` 控制（单次查询的 `consistency`，或全局 `DataStoreConfig.defaultVectorReadConsistency`，默认 `auto`）：低频或小规模写入后新向量仍可立即检索；持续高频或大批量写入期间，`auto` 优先保障检索吞吐，新数据在后台同步完成后可见。需要始终立即可见时用 `strong`；仅检索已同步索引时用 `eventual`。
 
 ```dart
 await db.createTables([
@@ -790,7 +800,7 @@ await db.createTables([
       ),
     ],
     indexes: [
-      IndexSchema(fields: ['content'], type: IndexType.text), // 词法文本索引
+      IndexSchema(fields: ['content'], type: IndexType.text), // 全文索引（词法）
       IndexSchema(fields: ['features'], type: IndexType.sparse), // 神经稀疏索引
       IndexSchema(
         fields: ['embedding'],
@@ -808,7 +818,7 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) 词法文本检索（TextQuery.text引擎自动分词；也可用预分词 TextQuery.terms / termsWeighted）
+// 1) 全文检索（词法；TextQuery.text 引擎自动分词；也可用预分词 TextQuery.terms / termsWeighted）
 final textHits = await db
     .query('documents')
     .select(['id'])
@@ -875,7 +885,7 @@ final ann = await db.vectorSearch(
 
 | 通道 | 字段类型 | 索引 | 查询 API | 查询值 |
 | :--- | :--- | :--- | :--- | :--- |
-| 词法文本 | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
+| 全文（词法） | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
 | 神经稀疏 | `DataType.sparse` | `IndexType.sparse` | `matchSparse` / `orMatchSparse` | `SparseVectorData` |
 | 稠密向量 | `DataType.vector` | `IndexType.vector` | `matchVector` / `orMatchVector` | `VectorData` 等 |
 
@@ -1966,6 +1976,35 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="bundle-size"></a>包体积优化（按需启用能力）
+
+默认情况下，`ToStore.open()` 与 `ToStore.memory()` 使用 `ToStoreModules.all`，开箱即用支持结构化表、KV、向量检索、全文检索与神经稀疏检索全部能力。向量、全文与神经稀疏索引合计仅额外占用约 **1 ~ 1.3 MB**（单架构参考），绝大多数应用直接使用默认配置即可。
+
+如果应用对安装包体积有极致要求且无需部分检索能力，只需在项目中**所有** `ToStore.open()` / `ToStore.memory()` 调用点统一传入更精简的 `ToStoreModules` 预设，在各平台（Android、iOS、macOS、Windows、Linux、鸿蒙、Web）的 Release 构建中，未启用的检索能力会自动从产物体积中移除：
+
+| 预设 | 包含能力 |
+| :--- | :--- |
+| `ToStoreModules.all`（默认） | 结构化表 + KV + 向量检索 + 全文检索 + 神经稀疏检索 |
+| `ToStoreModules.core` | 仅结构化表 + KV（最小包体积） |
+| `ToStoreModules.vector` | 结构化表 + KV + 向量检索 |
+| `ToStoreModules.textSparse` | 结构化表 + KV + 全文检索 + 神经稀疏检索 |
+| `presetA + presetB` | 使用 `+` 自由组合任意模块子集 |
+
+```dart
+// 仅启用结构化表与 KV（未使用的检索能力在 Release 构建中自动裁剪）
+final db = await ToStore.open(
+  dbPath: appDbPath,
+  modules: ToStoreModules.core,
+);
+
+// 按需启用并组合：
+// modules: ToStoreModules.vector
+// modules: ToStoreModules.textSparse
+// modules: ToStoreModules.vector + ToStoreModules.textSparse
+```
+
+> **提示**：若在未启用对应模块时调用了向量、全文或神经稀疏的建索引、写入或检索操作，ToStore 会立即抛出明确的 `DbException`（`ResultType.devModuleNotEnabled`），避免静默异常。
 
 ---
 

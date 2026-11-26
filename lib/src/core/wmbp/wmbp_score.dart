@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import '../../model/wmbp_hit.dart';
+
 /// Doc-side q8 quantization and query-time exact additive scores.
 ///
 /// Stored impact is a doc-side component in `1..255`. Collection statistics
@@ -99,41 +101,33 @@ abstract final class WmbpScore {
   ///
   /// Typical short queries land near `0..30`; long multi-term queries may
   /// exceed `100`. There is no hard cap.
-  static const double textRawScoreScale = 1000.0 * 1000.0 * 255.0;
+  static const double textRawScoreScale = WmbpPublicScore.textRawScoreScale;
 
   /// Public raw of one query-weight 1 feature stored at full q8 (255).
   ///
   /// Matches the text anchor `raw ≈ 5` (one strong exact term → score ~0.71),
   /// so a saturated sparse feature and a strong text term share the cosine
   /// discard band. Sparse has no collection IDF; extra features add raw.
-  static const double sparseFullFeatureRaw = 5.0;
+  static const double sparseFullFeatureRaw =
+      WmbpPublicScore.sparseFullFeatureRaw;
 
   /// Public sparse [rawScore] scale: weightMilli × q8 / this.
-  static const double sparseRawScoreScale =
-      1000.0 * 255.0 / sparseFullFeatureRaw;
+  static const double sparseRawScoreScale = WmbpPublicScore.sparseRawScoreScale;
 
   /// Continuous text relevance for API results (`higher` = more relevant).
-  static double textRawScore(int rawUnits) => rawUnits / textRawScoreScale;
+  static double textRawScore(int rawUnits) =>
+      WmbpPublicScore.textRawScore(rawUnits);
 
   /// Continuous sparse relevance for API results (`higher` = more relevant).
-  static double sparseRawScore(int rawUnits) => rawUnits / sparseRawScoreScale;
+  static double sparseRawScore(int rawUnits) =>
+      WmbpPublicScore.sparseRawScore(rawUnits);
 
   /// Pivot for mapping a continuous raw score into `[0, 1)`.
-  ///
-  /// `raw / (raw + pivot)` is an absolute relevance on the same discard band
-  /// as cosine similarity and normalized inner product:
-  /// - raw ≈ 1 (weak / common) → about 0.33
-  /// - raw ≈ 5 (one strong exact text term) → about 0.71
-  /// - raw ≈ 30 (several strong terms) → about 0.94
-  ///
-  /// The best hit in a result is not forced to 1.
-  static const double relevancePivot = 2.0;
+  static const double relevancePivot = WmbpPublicScore.relevancePivot;
 
   /// Absolute relevance in `[0, 1)` from a text or sparse [rawScore].
-  static double relevanceFromRaw(double rawScore) {
-    if (rawScore <= 0) return 0;
-    return rawScore / (rawScore + relevancePivot);
-  }
+  static double relevanceFromRaw(double rawScore) =>
+      WmbpPublicScore.relevanceFromRaw(rawScore);
 
   /// Smallest q8 whose contribution can reach [needUnits] (`>=`).
   static int minimumQ8(int unitMilli, int needUnits) {

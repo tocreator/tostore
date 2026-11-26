@@ -38,6 +38,7 @@ import 'src/model/space_info.dart';
 import 'src/model/system_table.dart';
 import 'src/model/table_info.dart';
 import 'src/model/table_schema.dart';
+import 'src/model/tostore_module.dart';
 import 'src/model/transaction_result.dart';
 
 export 'src/core/chain/kv_query_builder.dart';
@@ -69,6 +70,7 @@ export 'src/model/sparse_vector_data.dart';
 export 'src/model/table_info.dart';
 export 'src/model/table_schema.dart';
 export 'src/model/text_query.dart';
+export 'src/model/tostore_module.dart';
 export 'src/model/transaction_result.dart';
 
 /// High-performance storage engine
@@ -113,20 +115,47 @@ class ToStore implements DataStoreInterface {
     String? dbName,
     DataStoreConfig? config,
     List<TableSchema> schemas = const [],
+    ToStoreModules modules = ToStoreModules.all,
     Future<void> Function(ToStore db)? onConfigure,
     Future<void> Function(ToStore db)? onCreate,
     Future<void> Function(ToStore db)? onOpen,
+  }) {
+    return _getOrCreateInstance(
+      dbPath: dbPath,
+      dbName: dbName,
+      config: config,
+      schemas: schemas,
+      modules: modules,
+      onConfigure: onConfigure,
+      onCreate: onCreate,
+      onOpen: onOpen,
+      reinitialize: false,
+    );
+  }
+
+  static ToStore _getOrCreateInstance({
+    String? dbPath,
+    String? dbName,
+    DataStoreConfig? config,
+    required List<TableSchema> schemas,
+    required ToStoreModules modules,
+    Future<void> Function(ToStore db)? onConfigure,
+    Future<void> Function(ToStore db)? onCreate,
+    Future<void> Function(ToStore db)? onOpen,
+    required bool reinitialize,
   }) {
     final effectiveDbPath = dbPath ?? config?.dbPath ?? 'default';
     final effectiveDbName = dbName ?? config?.dbName ?? 'default';
     String instanceKey = '$effectiveDbPath-$effectiveDbName';
 
-    if (!_instances.containsKey(instanceKey)) {
+    final existing = _instances[instanceKey];
+    if (existing == null) {
       final impl = DataStoreImpl(
         dbPath: dbPath,
         dbName: dbName,
         config: config,
         schemas: schemas,
+        modules: modules,
         onConfigure: onConfigure != null
             ? (db) => onConfigure(ToStore._fromImpl(db))
             : null,
@@ -134,9 +163,25 @@ class ToStore implements DataStoreInterface {
             onCreate != null ? (db) => onCreate(ToStore._fromImpl(db)) : null,
         onOpen: onOpen != null ? (db) => onOpen(ToStore._fromImpl(db)) : null,
       );
-      _instances[instanceKey] = ToStore._internal(impl);
+      final created = ToStore._internal(impl);
+      _instances[instanceKey] = created;
+      return created;
     }
-    return _instances[instanceKey]!;
+
+    if (reinitialize) {
+      existing._impl.updateModulesForReinitialize(modules);
+    } else if (!existing._impl.hasSameModules(modules)) {
+      throw DbException([
+        InvalidArgumentStatus(
+          type: ResultType.devInvalidArgumentFormat,
+          message:
+              'Database instance "$effectiveDbName" is already open with different modules. '
+              'Close it first or pass reinitialize: true.',
+          parameterName: 'modules',
+        ),
+      ]);
+    }
+    return existing;
   }
 
   /// Open a database instance (Single-step initialization).
@@ -148,6 +193,10 @@ class ToStore implements DataStoreInterface {
   /// [dbName] Database name (instances are stored in dbPath/dbName/).
   /// [config] Database configuration.
   /// [schemas] Initial table schemas for automatic migration.
+  /// [modules] Optional capability preset ([ToStoreModules.all] by default).
+  /// Pass [ToStoreModules.core], [ToStoreModules.vector], [ToStoreModules.textSparse],
+  /// or combine them with `+` at every `open`/`memory` call site to exclude unused
+  /// retrieval capabilities from release builds.
   /// [onStartupProgress] Callback for tracking startup progress (0.0--1.0) and the current stage.
   /// [onConfigure] Callback invoked when the database is being configured.
   /// [onCreate] Callback invoked when the database is first created.
@@ -166,6 +215,9 @@ class ToStore implements DataStoreInterface {
   /// [dbName] 数据库名称（实例存储在 dbPath/dbName/ 目录下）。
   /// [config] 数据库配置。
   /// [schemas] 初始表结构定义，用于自动化迁移。
+  /// [modules] 可选功能模块配置（默认为 [ToStoreModules.all]，包含全部检索能力）。
+  /// 如需在正式打包时裁剪未使用的检索能力以减小安装包体积，可在所有 `open`/`memory` 调用处
+  /// 传入 [ToStoreModules.core]、[ToStoreModules.vector]、[ToStoreModules.textSparse] 或使用 `+` 自由组合。
   /// [onStartupProgress] 启动进度回调，参数为当前进度（0.0--1.0）和所处阶段。
   /// [onConfigure] 数据库配置时的回调。
   /// [onCreate] 数据库首次创建时的回调。
@@ -178,6 +230,7 @@ class ToStore implements DataStoreInterface {
     String? dbName,
     DataStoreConfig? config,
     List<TableSchema> schemas = const [],
+    ToStoreModules modules = ToStoreModules.all,
     StartupProgressCallback? onStartupProgress,
     Future<void> Function(ToStore db)? onConfigure,
     Future<void> Function(ToStore db)? onCreate,
@@ -186,15 +239,16 @@ class ToStore implements DataStoreInterface {
     bool noPersistOnClose = false,
     bool applyActiveSpaceOnDefault = true,
   }) async {
-    // ignore: deprecated_member_use_from_same_package
-    final db = ToStore(
+    final db = _getOrCreateInstance(
       dbPath: dbPath,
       dbName: dbName,
       config: config,
       schemas: schemas,
+      modules: modules,
       onConfigure: onConfigure,
       onCreate: onCreate,
       onOpen: onOpen,
+      reinitialize: reinitialize,
     );
     // ignore: deprecated_member_use_from_same_package
     await db.initialize(
@@ -212,13 +266,16 @@ class ToStore implements DataStoreInterface {
   /// Open a pure in-memory database instance (no file IO).
   ///
   /// - No WAL, no recovery, no meta/config persistence.
-  /// - All data lives in memory (TreeCache-based).
+  /// - All data lives in memory.
+  /// - [modules] Optional capability preset ([ToStoreModules.all] by default); pass
+  ///   [ToStoreModules.core] or a subset to exclude unused retrieval capabilities in release builds.
   ///
   /// Use this for testing, ephemeral session stores, or ultra-fast in-process caches.
   static Future<ToStore> memory({
     String? dbName,
     DataStoreConfig? config,
     List<TableSchema> schemas = const [],
+    ToStoreModules modules = ToStoreModules.all,
     Future<void> Function(ToStore db)? onConfigure,
     Future<void> Function(ToStore db)? onCreate,
     Future<void> Function(ToStore db)? onOpen,
@@ -236,15 +293,16 @@ class ToStore implements DataStoreInterface {
       persistRecoveryOnCommit: false,
     );
 
-    // ignore: deprecated_member_use_from_same_package
-    final db = ToStore(
+    final db = _getOrCreateInstance(
       dbPath: '__memory__',
       dbName: effectiveName,
       config: memConfig,
       schemas: schemas,
+      modules: modules,
       onConfigure: onConfigure,
       onCreate: onCreate,
       onOpen: onOpen,
+      reinitialize: reinitialize,
     );
 
     // ignore: deprecated_member_use_from_same_package

@@ -33,14 +33,14 @@
 - [Pourquoi ToStore](#why-tostore) | [Fonctionnalités clés](#key-features) | [Guide d'installation](#installation) | [Mode KV](#quick-start-kv) | [Mode Tableau](#quick-start-table) | [Mode mémoire](#quick-start-memory)
 - [Définition du schéma](#schema-definition) | [Architecture distribuée](#distributed-architecture) | [Clés étrangères en cascade](#foreign-keys) | [Mobile/Ordinateur de bureau](#mobile-integration) | [Serveur/Agent](#server-integration) | [Algorithmes de clé primaire](#primary-key-examples)
 - [Requêtes avancées (JOIN)](#query-advanced) | [Agrégation & Statistiques](#aggregation-stats) | [Logique complexe (QueryCondition)](#query-condition) | [Requête réactive (regarder)](#reactive-query) | [Requête en streaming](#streaming-query)
-- [KV avancé](#kv-advanced) | [Opérations groupées](#bulk-operations) | [Garantie de récupération](#recovery-durability) | [Récupération hybride (dense / sparse / texte)](#hybrid-advanced) | [TTL au niveau de la table](#ttl-config) | [Éviction par capacité](#capacity-eviction) | [Pagination efficace](#query-pagination) | [Sonde mémoire et récupération synchrone (peek)](#query-peek) | [Cache de requêtes](#query-cache) | [Expressions atomiques](#atomic-expressions) | [Transacciones](#transactions)
-- [Administration](#database-maintenance) | [Configuration de sécurité](#security-config) | [Gestion des erreurs](#error-handling) | [Performances et diagnostics](#performance) | [Contribuer](#contribute) | [Assistants IA](#for-ai-coding-assistants)
+- [KV avancé](#kv-advanced) | [Opérations groupées](#bulk-operations) | [Garantie de récupération](#recovery-durability) | [Récupération hybride (dense / sparse / plein texte)](#hybrid-advanced) | [TTL au niveau de la table](#ttl-config) | [Éviction par capacité](#capacity-eviction) | [Pagination efficace](#query-pagination) | [Sonde mémoire et récupération synchrone (peek)](#query-peek) | [Cache de requêtes](#query-cache) | [Expressions atomiques](#atomic-expressions) | [Transacciones](#transactions)
+- [Administration](#database-maintenance) | [Configuration de sécurité](#security-config) | [Optimisation de la taille](#bundle-size) | [Gestion des erreurs](#error-handling) | [Performances et diagnostics](#performance) | [Contribuer](#contribute) | [Assistants IA](#for-ai-coding-assistants)
 
 ## <a id="why-tostore"></a>Pourquoi choisir ToStore ?
 
-ToStore est un moteur de données moderne pour l'ère de l'AGI, couvrant les scénarios locaux, périphériques et cloud avec une architecture unifiée. Il unifie données structurées relationnelles, clé-valeur, vecteurs denses, vecteurs neuronaux sparse et texte non structuré ; avec recherche plein texte (récupération lexicale), recherche vectorielle, récupération neuronale sparse et récupération hybride multimodale (fusion de rappel multi-voies) intégrées. Les performances d'opération et de récupération sont logiquement découplées de l'échelle des données — même un mono-nœud ordinaire en périphérie peut soutenir des volumes ultra-larges, la capacité étant limitée par l'espace disque.
+ToStore est un moteur de données moderne pour l'ère de l'AGI, couvrant les scénarios locaux, périphériques et cloud avec une architecture unifiée. Il unifie données structurées relationnelles, clé-valeur, vecteurs denses, vecteurs neuronaux sparse et texte non structuré ; avec recherche plein texte (récupération lexicale), recherche vectorielle, récupération neuronale sparse et récupération hybride multimodale — fusion de l'association sémantique et de la récupération factuelle précise. Les performances d'opération et de récupération sont logiquement découplées de l'échelle des données — même un mono-nœud ordinaire en périphérie peut soutenir des volumes ultra-larges, la capacité étant limitée par l'espace disque.
 
-Le modelage d'exécution et les chemins non bloquants maintiennent l'évolution de l'architecture toujours en ligne : changements déclaratifs de schéma, rotation des clés et refactoring massif se terminent sans interruption. Il prend en charge la création de tables à l'exécution, l'évolution dynamique de la mémoire, l'exploitation automatisée, l'évolution autonome et l'itération continue — sans interrompre le service. Capacités d'entreprise : transactions ACID, requêtes relationnelles complexes (JOINs, clés étrangères en cascade), TTL au niveau table, éviction par capacité (FIFO / LRU), agrégations, expressions atomiques, chiffrement, isolation multi-espace avec partage global, auto-récupération et protocole standardisé de codes d'état — pour charges à haute concurrence, simulation sandbox et multi-tenant, tout en répondant naturellement aux besoins des agents : métabolisme de mémoire, isolation cognitive du sujet, feedback déterministe et auto-correction.
+Le modelage d'exécution et les chemins non bloquants maintiennent l'évolution de l'architecture toujours en ligne : changements déclaratifs de schéma, rotation des clés et refactoring massif se terminent sans interruption. Il prend en charge la modélisation autonome pilotée par les agents et l'évolution dynamique de la mémoire, ainsi que l'exploitation automatisée, l'évolution autonome et l'itération continue — sans interrompre le service. Capacités d'entreprise : transactions ACID, requêtes relationnelles complexes (JOINs, clés étrangères en cascade), TTL au niveau table, éviction par capacité (FIFO / LRU), agrégations, expressions atomiques, chiffrement, isolation multi-espace avec partage global, auto-récupération et protocole standardisé de codes d'état — pour charges à haute concurrence, simulation sandbox et multi-tenant, tout en répondant naturellement aux besoins des agents : métabolisme de mémoire, isolation cognitive du sujet et partage de connaissances collectives, feedback déterministe et auto-correction.
 
 À mesure que les mondes ouverts immersifs, la réalité mixte et les agents compagnons toujours actifs se déploient, le calcul s'étend au terminal : les appareils deviennent des nœuds intelligents de génération locale, de perception de l'environnement, de décisions en temps réel et de collaboration de données. Les bases traditionnelles peinent à satisfaire à la fois faible latence, haute disponibilité, offline-first et évolution en ligne. ToStore est né pour cela — avec une architecture de nœuds Self-Routing et plusieurs algorithmes de clé primaire distribuée, les nœuds sont hautement autonomes et s'étendent horizontalement de façon élastique. Utilisable immédiatement comme moteur local autonome, ou évolutif vers un cluster multinœud cloud avec collaboration périphérie–cloud — base de données pour interaction multimodale, mémoire court et long terme, RAG, bases de connaissances locales, modélisation spatiale et collaboration autonome en périphérie.
 
@@ -355,7 +355,7 @@ Vous pouvez écrire des règles de validation communes directement dans `FieldSc
 - `createIndex` : créez des index pour le filtrage, le tri ou les relations haute fréquence
 - `fieldId` / `tableId` : aide à la détection du renommage des champs et des tables lors de la migration
 
-De plus, `unique: true` crée automatiquement un index unique à champ unique. `createIndex: true` et les clés étrangères créent automatiquement des index normaux à champ unique. Utilisez `indexes` lorsque vous avez besoin d'index composites, d'index nommés ou d'index de récupération texte / sparse / vectoriels.
+De plus, `unique: true` crée automatiquement un index unique à champ unique. `createIndex: true` et les clés étrangères créent automatiquement des index normaux à champ unique. Utilisez `indexes` lorsque vous avez besoin d'index composites, d'index nommés ou d'index de récupération plein texte / sparse / vectoriels. Points forts et scénarios typiques : [Quel index choisir](#hybrid-advanced).
 
 ### <a id="schema-evolution"></a>Évolution du schéma (Schema Evolution)
 
@@ -734,11 +734,21 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 ```
 
 
-### <a id="hybrid-advanced"></a>Vecteurs, texte et récupération hybride
+### <a id="hybrid-advanced"></a>Vecteurs, plein texte et récupération hybride
 
-La récupération lexicale de texte, de vecteurs denses et neuronale sparse partagent une même chaîne de requête (`matchText` / `matchVector` / `matchSparse`) : combinez-les avec des prédicats structurés sur la même chaîne, ou fusionnez plusieurs branches de rappel. Les scores et diagnostics de canal sont renvoyés dans `QueryResult.retrieval`, alignés 1:1 avec les lignes de `data`. Si vous n'avez besoin que des clés primaires et des scores, préférez `.select(['id'])` (ou le nom de votre champ PK) pour que le moteur évite d'hydrater les lignes complètes — sinon la récupération hybride matérialise les enregistrements entiers (y compris de gros embeddings) et le débit peut chuter fortement. Pour un ANN dédié sans filtres ni fusion, `db.vectorSearch(...)` renvoie `List<VectorSearchResult>` (clé primaire + score) avec le même chemin de recherche central.
+La recherche plein texte (récupération lexicale), de vecteurs denses et neuronale sparse partagent une même chaîne de requête (`matchText` / `matchVector` / `matchSparse`) : combinez-les avec des prédicats structurés sur la même chaîne, ou fusionnez plusieurs branches de rappel. Les scores et diagnostics de canal sont renvoyés dans `QueryResult.retrieval`, alignés 1:1 avec les lignes de `data`. Si vous n'avez besoin que des clés primaires et des scores, préférez `.select(['id'])` (ou le nom de votre champ PK) pour que le moteur évite d'hydrater les lignes complètes — sinon la récupération hybride matérialise les enregistrements entiers (y compris de gros embeddings) et le débit peut chuter fortement. Pour un ANN dédié sans filtres ni fusion, `db.vectorSearch(...)` renvoie `List<VectorSearchResult>` (clé primaire + score) avec le même chemin de recherche central.
 
-**Visibilité de recherche** : Après un insert/update/delete réussi, les index ordinaires, texte et sparse sont immédiatement interrogeables. La visibilité de la recherche vectorielle est contrôlée par `ReadConsistency` (`consistency` par requête, ou globalement via `DataStoreConfig.defaultVectorReadConsistency`, défaut `auto`) : après des écritures peu fréquentes ou de petite taille, les nouveaux vecteurs restent immédiatement recherchables ; pendant des écritures soutenues à haute fréquence ou de gros lots, `auto` privilégie le débit de recherche et les nouvelles données deviennent visibles une fois la synchronisation en arrière-plan terminée. Utilisez `strong` si chaque écriture récente doit être immédiatement recherchable, ou `eventual` pour ne rechercher que les données d'index synchronisées.
+**Quel index choisir** :
+
+| Index | Points forts | Scénarios typiques |
+| :--- | :--- | :--- |
+| Index ordinaire (B-tree) | Égalité / préfixe / plage de champ | Filtres d'état, PK/FK, tri et jointures |
+| Index plein texte (lexical, `IndexType.text`) | Occurrences de mots/termes dans le texte (sans embedding) | Recherche in-app, rappel mémoire sur appareil, canal exact de termes pour le RAG |
+| Index vectoriel dense (`IndexType.vector`) | Similarité sémantique et paraphrase | Recherche sémantique, voisins RAG généraux |
+| Index sparse neuronal (`IndexType.sparse`) | Sémantique sparse pondérée, plus interprétable | Récupération sparse ; mélange avec plein texte / dense |
+| Hybride (plusieurs voies sur une chaîne) | Correspondance précise des mots-clés + couverture sémantique | RAG de production, bases de connaissances sans oubli |
+
+**Visibilité de recherche** : Après un insert/update/delete réussi, les index ordinaires, plein texte et sparse sont immédiatement interrogeables. La visibilité de la recherche vectorielle est contrôlée par `ReadConsistency` (`consistency` par requête, ou globalement via `DataStoreConfig.defaultVectorReadConsistency`, défaut `auto`) : après des écritures peu fréquentes ou de petite taille, les nouveaux vecteurs restent immédiatement recherchables ; pendant des écritures soutenues à haute fréquence ou de gros lots, `auto` privilégie le débit de recherche et les nouvelles données deviennent visibles une fois la synchronisation en arrière-plan terminée. Utilisez `strong` si chaque écriture récente doit être immédiatement recherchable, ou `eventual` pour ne rechercher que les données d'index synchronisées.
 
 ```dart
 await db.createTables([
@@ -771,7 +781,7 @@ await db.createTables([
       ),
     ],
     indexes: [
-      IndexSchema(fields: ['content'], type: IndexType.text), // Lexical text index
+      IndexSchema(fields: ['content'], type: IndexType.text), // Index plein texte (lexical)
       IndexSchema(fields: ['features'], type: IndexType.sparse), // Neural sparse index
       IndexSchema(
         fields: ['embedding'],
@@ -789,7 +799,7 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Lexical text retrieval (engine tokenizes TextQuery.text;
+// 1) Recherche plein texte (lexical ; engine tokenizes TextQuery.text;
 //    or use pre-tokenized TextQuery.terms / termsWeighted)
 final textHits = await db
     .query('documents')
@@ -857,7 +867,7 @@ final ann = await db.vectorSearch(
 
 | Canal | Type de champ | Index | API de requête | Valeur de requête |
 | :--- | :--- | :--- | :--- | :--- |
-| Texte lexical | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
+| Plein texte (lexical) | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
 | Neuronal sparse | `DataType.sparse` | `IndexType.sparse` | `matchSparse` / `orMatchSparse` | `SparseVectorData` |
 | Vecteur dense | `DataType.vector` | `IndexType.vector` | `matchVector` / `orMatchVector` | `VectorData`, etc. |
 
@@ -1933,6 +1943,35 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="bundle-size"></a>Optimisation de la taille (modules à la demande)
+
+Par défaut, `ToStore.open()` et `ToStore.memory()` utilisent `ToStoreModules.all`, activant d'emblée les tables structurées, le KV, la recherche vectorielle, la recherche plein texte et la recherche creuse neuronale. Ensemble, les index vectoriels, plein texte et creux n'ajoutent qu'environ **1 ~ 1,3 Mo** (référence par ABI) ; la plupart des applications peuvent donc conserver la configuration par défaut.
+
+Si votre application impose des contraintes strictes de taille et n'a pas besoin de certaines capacités de recherche, transmettez un préréglage `ToStoreModules` plus restreint à **chaque** appel `ToStore.open()` / `ToStore.memory()` du projet. En build Release sur toutes les plateformes (Android, iOS, macOS, Windows, Linux, HarmonyOS, Web), les capacités non activées sont automatiquement exclues :
+
+| Préréglage | Capacités incluses |
+| :--- | :--- |
+| `ToStoreModules.all` (par défaut) | Tables structurées + KV + vectoriel + plein texte + creux |
+| `ToStoreModules.core` | Tables structurées + KV uniquement (empreinte minimale) |
+| `ToStoreModules.vector` | Tables structurées + KV + recherche vectorielle |
+| `ToStoreModules.textSparse` | Tables structurées + KV + plein texte + creux |
+| `presetA + presetB` | Combine librement n'importe quel sous-ensemble avec `+` |
+
+```dart
+// Tables structurées + KV uniquement (les modules non utilisés sont retirés en Release)
+final db = await ToStore.open(
+  dbPath: appDbPath,
+  modules: ToStoreModules.core,
+);
+
+// Ou activez et combinez selon vos besoins :
+// modules: ToStoreModules.vector
+// modules: ToStoreModules.textSparse
+// modules: ToStoreModules.vector + ToStoreModules.textSparse
+```
+
+> **Remarque** : Toute création d'index, écriture ou requête sur un module vectoriel, plein texte ou creux désactivé lève immédiatement une `DbException` explicite (`ResultType.devModuleNotEnabled`).
 
 ---
 

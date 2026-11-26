@@ -66,8 +66,6 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
   })? _cachedPureText;
 
   static const int _pureMatchTextOkFlags = QueryClauseMask.matchText;
-  static final Map<String, Map<String, dynamic>> _pureTextFieldMetaCache =
-      <String, Map<String, dynamic>>{};
 
   /// Cached pure matchSparse args for the direct-WMBP sync fast path.
   ({
@@ -78,8 +76,6 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
   })? _cachedPureSparse;
 
   static const int _pureMatchSparseOkFlags = QueryClauseMask.matchSparse;
-  static final Map<String, Map<String, dynamic>> _pureSparseFieldMetaCache =
-      <String, Map<String, dynamic>>{};
 
   QueryBuilder(super.db, super.tableName, {super.binding});
 
@@ -978,18 +974,51 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
   }) {
     final pureText = _cachedPureText;
     if (pureText != null && _future == null) {
-      final syncResult = _tryExecutePureMatchTextSync(pureText);
-      if (syncResult != null) {
-        return _SyncFuture<QueryResult<Map<String, dynamic>>>(syncResult)
-            .then<R>(onValue, onError: onError);
+      final retrieval = _db.retrievalExecutor;
+      if (retrieval != null) {
+        final outcome = retrieval.tryExecutePureMatchTextSync(
+          tableName: _tableName,
+          pure: pureText,
+          selectedFields: _selectedFields,
+          hasComplexProjection: _hasComplexProjection,
+          limit: _limit,
+          hasAggregationsOrJoins: _extraAggregations.isNotEmpty ||
+              (_aggregations != null && _aggregations!.isNotEmpty) ||
+              (_pendingForeignKeyJoins != null &&
+                  _pendingForeignKeyJoins!.isNotEmpty),
+        );
+        if (outcome != null) {
+          if (outcome.syncResult != null) {
+            return _SyncFuture<QueryResult<Map<String, dynamic>>>(
+              _buildQueryResult(outcome.syncResult!),
+            ).then<R>(onValue, onError: onError);
+          }
+          if (outcome.asyncFallback != null) {
+            _future = outcome.asyncFallback;
+          }
+        }
       }
     }
     final pureSparse = _cachedPureSparse;
     if (pureSparse != null && _future == null) {
-      final syncResult = _tryExecutePureMatchSparseSync(pureSparse);
-      if (syncResult != null) {
-        return _SyncFuture<QueryResult<Map<String, dynamic>>>(syncResult)
-            .then<R>(onValue, onError: onError);
+      final retrieval = _db.retrievalExecutor;
+      if (retrieval != null) {
+        final outcome = retrieval.tryExecutePureMatchSparseSync(
+          tableName: _tableName,
+          pure: pureSparse,
+          selectedFields: _selectedFields,
+          hasComplexProjection: _hasComplexProjection,
+          limit: _limit,
+          hasAggregationsOrJoins: _extraAggregations.isNotEmpty ||
+              (_aggregations != null && _aggregations!.isNotEmpty) ||
+              (_pendingForeignKeyJoins != null &&
+                  _pendingForeignKeyJoins!.isNotEmpty),
+        );
+        if (outcome != null && outcome.syncResult != null) {
+          return _SyncFuture<QueryResult<Map<String, dynamic>>>(
+            _buildQueryResult(outcome.syncResult!),
+          ).then<R>(onValue, onError: onError);
+        }
       }
     }
     return super.then(onValue, onError: onError);
@@ -1219,31 +1248,49 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
       await _resolveForeignKeyJoins();
     }
 
-    // Pure matchVector: cache is maintained at write-time; one null check here.
+    // Pure retrieval fast paths (delegated to optional retrieval module).
     ExecuteResult? pureResult;
-    final pure = _cachedPureVector;
-    if (pure != null && !onlyCount && extraAggregations == null) {
-      pureResult = await _executePureMatchVector(pure);
-      if (pureResult != null && pureResult.isProjected) {
-        return pureResult;
+    final retrieval = _db.retrievalExecutor;
+    if (retrieval != null && !onlyCount && extraAggregations == null) {
+      final pure = _cachedPureVector;
+      if (pure != null) {
+        pureResult = await retrieval.executePureMatchVector(
+          tableName: _tableName,
+          pure: pure,
+          selectedFields: _selectedFields,
+          limit: _limit,
+        );
+        if (pureResult != null && pureResult.isProjected) {
+          return pureResult;
+        }
       }
-    }
 
-    // Pure matchText: direct WMBP fast path -- avoid QueryExecutor planning/lock overhead.
-    final pureText = _cachedPureText;
-    if (pureText != null && !onlyCount && extraAggregations == null) {
-      pureResult = await _executePureMatchText(pureText);
-      if (pureResult != null && pureResult.isProjected) {
-        return pureResult;
+      final pureText = _cachedPureText;
+      if (pureText != null) {
+        pureResult = await retrieval.executePureMatchText(
+          tableName: _tableName,
+          pure: pureText,
+          selectedFields: _selectedFields,
+          hasComplexProjection: _hasComplexProjection,
+          limit: _limit,
+        );
+        if (pureResult != null && pureResult.isProjected) {
+          return pureResult;
+        }
       }
-    }
 
-    // Pure matchSparse: same sync-first WMBP fast path as matchText.
-    final pureSparse = _cachedPureSparse;
-    if (pureSparse != null && !onlyCount && extraAggregations == null) {
-      pureResult = await _executePureMatchSparse(pureSparse);
-      if (pureResult != null && pureResult.isProjected) {
-        return pureResult;
+      final pureSparse = _cachedPureSparse;
+      if (pureSparse != null) {
+        pureResult = await retrieval.executePureMatchSparse(
+          tableName: _tableName,
+          pure: pureSparse,
+          selectedFields: _selectedFields,
+          hasComplexProjection: _hasComplexProjection,
+          limit: _limit,
+        );
+        if (pureResult != null && pureResult.isProjected) {
+          return pureResult;
+        }
       }
     }
 
@@ -1583,760 +1630,6 @@ class QueryBuilder extends ChainBuilder<QueryBuilder>
     }
 
     return processedResults;
-  }
-
-  /// Pure [matchVector] ANN path -- same core call as [DataStoreImpl.vectorSearch],
-  /// avoiding QueryExecutor planning / cache / normalize overhead.
-  Future<ExecuteResult?> _executePureMatchVector(
-    ({
-      String field,
-      VectorData vector,
-      double weight,
-      int? searchDepth,
-      double? distanceThreshold,
-      double? minScore,
-      ReadConsistency? consistency,
-    }) pure,
-  ) async {
-    final stopwatch = Stopwatch()..start();
-    final vim = _db.vectorIndexManager;
-    if (vim == null) return null;
-
-    final table = _db.getTableContextSync(_tableName) ??
-        await _db.getTableContext(_tableName);
-    // Skip when promote dual-write is active (field remap required).
-    if (_db.migrationManager?.getPromoteRuntime(table.tableUid) != null) {
-      return null;
-    }
-
-    final effectiveLimit = _limit ?? _db.config.defaultQueryLimit;
-    if (effectiveLimit <= 0) return null;
-
-    // Exact topK -- same ANN cost as db.vectorSearch(topK).
-    // hasMore is inferred from a full page (rare false-positive when corpus
-    // size equals topK exactly).
-    final vecResults = await vim.vectorSearch(
-      table: table,
-      fieldName: pure.field,
-      queryVector: pure.vector,
-      topK: effectiveLimit,
-      searchDepth: pure.searchDepth,
-      distanceThreshold: pure.distanceThreshold,
-      minScore: pure.minScore,
-      consistency: pure.consistency,
-    );
-
-    final hasMore = vecResults.length >= effectiveLimit;
-    final page = vecResults;
-
-    if (page.isEmpty) {
-      stopwatch.stop();
-      return ExecuteResult(
-        records: const [],
-        retrieval: const RetrievalContext(
-          entries: [],
-          fusionMethod: null,
-        ),
-        count: 0,
-        isProjected: true,
-        executionTimeMs: stopwatch.elapsedMilliseconds,
-      );
-    }
-
-    final pkField = table.schema.primaryKey;
-    final selected = _selectedFields;
-    final bool pkOnly =
-        selected != null && selected.length == 1 && selected.first == pkField;
-    // No select / PK-only -- final shape; other selects remap in post-process.
-    final bool projected = selected == null || selected.isEmpty || pkOnly;
-
-    final records = <Map<String, dynamic>>[];
-    final entries = <RetrievalEntry>[];
-    final fieldName = pure.field;
-
-    if (pkOnly) {
-      for (final cand in page) {
-        records.add(<String, dynamic>{pkField: cand.primaryKey});
-        entries.add(RetrievalEntry(
-          score: cand.score,
-          channel: RetrievalChannel.vector,
-          rawScore: cand.rawScore,
-          meta: {
-            'distance': cand.distance,
-            'field': fieldName,
-          },
-        ));
-      }
-    } else {
-      final pks = [for (final c in page) c.primaryKey];
-      final recordsMap =
-          _db.tableDataManager.queryRecordsMapBatchSync(table, pks) ??
-              await _db.tableDataManager.queryRecordsMapBatch(table, pks);
-      for (final cand in page) {
-        final rec = recordsMap[cand.primaryKey];
-        if (rec == null) continue;
-        records.add(rec);
-        entries.add(RetrievalEntry(
-          score: cand.score,
-          channel: RetrievalChannel.vector,
-          rawScore: cand.rawScore,
-          meta: {
-            'distance': cand.distance,
-            'field': fieldName,
-          },
-        ));
-      }
-    }
-
-    stopwatch.stop();
-    return ExecuteResult(
-      records: records,
-      retrieval: RetrievalContext(
-        entries: entries,
-        fusionMethod: null,
-      ),
-      hasMore: hasMore,
-      count: records.length,
-      isProjected: projected,
-      executionTimeMs: stopwatch.elapsedMilliseconds,
-    );
-  }
-
-  /// Pure [matchText] retrieval path -- direct call to [WmbpIndexManager.searchTextSync],
-  /// bypassing QueryExecutor planning / lock / tree walk overhead.
-  Future<ExecuteResult?> _executePureMatchText(
-    ({
-      String field,
-      TextQuery query,
-      TextMatchOperator operator,
-      double weight,
-      double? minScore,
-    }) pure,
-  ) async {
-    final stopwatch = Stopwatch()..start();
-    final manager = _db.wmbpIndexManager;
-    if (manager == null) return null;
-
-    final table = _db.getTableContextSync(_tableName) ??
-        await _db.getTableContext(_tableName);
-    // Skip when promote dual-write is active (field remap required).
-    if (_db.migrationManager?.getPromoteRuntime(table.tableUid) != null) {
-      return null;
-    }
-
-    final effectiveLimit = _limit ?? _db.config.defaultQueryLimit;
-    if (effectiveLimit <= 0) return null;
-
-    final hits = manager.searchTextSync(
-          table: table,
-          fieldName: pure.field,
-          query: pure.query,
-          topK: effectiveLimit,
-          operator: pure.operator,
-        ) ??
-        await manager.searchText(
-          table: table,
-          fieldName: pure.field,
-          query: pure.query,
-          topK: effectiveLimit,
-          operator: pure.operator,
-        );
-
-    var candidates = hits;
-    if (pure.minScore != null) {
-      final minScore = pure.minScore!;
-      candidates = [
-        for (final hit in candidates)
-          if (WmbpScore.relevanceFromRaw(
-                  WmbpScore.textRawScore(hit.rawUnits)) >=
-              minScore)
-            hit
-      ];
-    }
-
-    final hasMore = candidates.length >= effectiveLimit;
-    final page = candidates;
-
-    if (page.isEmpty) {
-      stopwatch.stop();
-      return ExecuteResult(
-        records: const [],
-        retrieval: const RetrievalContext(
-          entries: [],
-          fusionMethod: null,
-        ),
-        count: 0,
-        isProjected: true,
-        executionTimeMs: stopwatch.elapsedMilliseconds,
-      );
-    }
-
-    final selected = _selectedFields;
-    final bool fullRecord = selected == null || selected.isEmpty;
-    final pkField = table.schema.primaryKey;
-    final bool pkOnly =
-        !fullRecord && selected.length == 1 && selected.first == pkField;
-    final bool simpleSelect = !fullRecord && !pkOnly && !_hasComplexProjection;
-    final bool projected = fullRecord || pkOnly || simpleSelect;
-
-    final fieldName = pure.field;
-    final fieldMeta =
-        _pureTextFieldMetaCache[fieldName] ??= {'field': fieldName};
-
-    if (pkOnly) {
-      final records = <Map<String, dynamic>>[];
-      final entries = <RetrievalEntry>[];
-      for (final hit in page) {
-        records.add(<String, dynamic>{pkField: hit.primaryKey});
-        final raw = WmbpScore.textRawScore(hit.rawUnits);
-        entries.add(RetrievalEntry(
-          score: WmbpScore.relevanceFromRaw(raw),
-          channel: RetrievalChannel.text,
-          rawScore: raw,
-          meta: fieldMeta,
-        ));
-      }
-      stopwatch.stop();
-      return ExecuteResult(
-        records: records,
-        retrieval: RetrievalContext(
-          entries: entries,
-          fusionMethod: null,
-        ),
-        hasMore: hasMore,
-        count: records.length,
-        isProjected: projected,
-        executionTimeMs: stopwatch.elapsedMilliseconds,
-      );
-    }
-
-    final pks = [for (final c in page) c.primaryKey];
-    final recordsMap =
-        _db.tableDataManager.queryRecordsMapBatchSync(table, pks) ??
-            await _db.tableDataManager.queryRecordsMapBatch(table, pks);
-
-    return _materializePureTextRecords(
-      page: page,
-      recordsMap: recordsMap,
-      hasMore: hasMore,
-      simpleSelect: simpleSelect,
-      projected: projected,
-      selected: selected,
-      fieldMeta: fieldMeta,
-      stopwatch: stopwatch,
-    );
-  }
-
-  /// Pure synchronous fast-path for in-memory WMBP queries.
-  ///
-  /// Resolves entirely synchronously when WMBP index caches and requested table
-  /// records are resident in memory (no Future / microtask hop). If WMBP hits are
-  /// computed synchronously but a record misses in memory, binds an async record-fetch
-  /// task to [_future] so the escalated execution does not re-run WMBP or
-  /// repeat minScore filtering.
-  QueryResult<Map<String, dynamic>>? _tryExecutePureMatchTextSync(
-    ({
-      String field,
-      TextQuery query,
-      TextMatchOperator operator,
-      double weight,
-      double? minScore,
-    }) pure,
-  ) {
-    final stopwatch = Stopwatch()..start();
-    if (!_db.isInitialized) return null;
-    if (_extraAggregations.isNotEmpty ||
-        (_aggregations != null && _aggregations!.isNotEmpty) ||
-        (_pendingForeignKeyJoins != null &&
-            _pendingForeignKeyJoins!.isNotEmpty)) {
-      return null;
-    }
-    final manager = _db.wmbpIndexManager;
-    if (manager == null) return null;
-
-    final table = _db.getTableContextSync(_tableName);
-    if (table == null) return null;
-    if (_db.migrationManager?.getPromoteRuntime(table.tableUid) != null) {
-      return null;
-    }
-
-    final selected = _selectedFields;
-    final bool fullRecord = selected == null || selected.isEmpty;
-    final pkField = table.schema.primaryKey;
-    final bool pkOnly =
-        !fullRecord && selected.length == 1 && selected.first == pkField;
-    final bool simpleSelect = !fullRecord && !pkOnly && !_hasComplexProjection;
-    if (!pkOnly && !fullRecord && !simpleSelect) return null;
-
-    final effectiveLimit = _limit ?? _db.config.defaultQueryLimit;
-    if (effectiveLimit <= 0) return null;
-
-    final hits = manager.searchTextSync(
-      table: table,
-      fieldName: pure.field,
-      query: pure.query,
-      topK: effectiveLimit,
-      operator: pure.operator,
-    );
-    if (hits == null) return null;
-
-    var candidates = hits;
-    if (pure.minScore != null) {
-      final minScore = pure.minScore!;
-      candidates = [
-        for (final hit in candidates)
-          if (WmbpScore.relevanceFromRaw(
-                  WmbpScore.textRawScore(hit.rawUnits)) >=
-              minScore)
-            hit
-      ];
-    }
-
-    final hasMore = candidates.length >= effectiveLimit;
-    final page = candidates;
-    final int pageLen = page.length;
-    final fieldName = pure.field;
-    final fieldMeta =
-        _pureTextFieldMetaCache[fieldName] ??= {'field': fieldName};
-
-    if (pageLen == 0) {
-      stopwatch.stop();
-      return _buildQueryResult(
-        ExecuteResult(
-          records: const [],
-          retrieval: const RetrievalContext(
-            entries: [],
-            fusionMethod: null,
-          ),
-          count: 0,
-          isProjected: true,
-          executionTimeMs: stopwatch.elapsedMilliseconds,
-        ),
-      );
-    }
-
-    if (pkOnly) {
-      final records = List<Map<String, dynamic>>.generate(
-        pageLen,
-        (i) => <String, dynamic>{pkField: page[i].primaryKey},
-        growable: false,
-      );
-      final entries = List<RetrievalEntry>.generate(
-        pageLen,
-        (i) {
-          final hit = page[i];
-          final raw = WmbpScore.textRawScore(hit.rawUnits);
-          return RetrievalEntry(
-            score: WmbpScore.relevanceFromRaw(raw),
-            channel: RetrievalChannel.text,
-            rawScore: raw,
-            meta: fieldMeta,
-          );
-        },
-        growable: false,
-      );
-      stopwatch.stop();
-      return _buildQueryResult(
-        ExecuteResult(
-          records: records,
-          retrieval: RetrievalContext(
-            entries: entries,
-            fusionMethod: null,
-          ),
-          hasMore: hasMore,
-          count: records.length,
-          isProjected: true,
-          executionTimeMs: stopwatch.elapsedMilliseconds,
-        ),
-      );
-    }
-
-    final pks = [for (final c in page) c.primaryKey];
-    final recordsMap =
-        _db.tableDataManager.queryRecordsMapBatchSync(table, pks);
-    if (recordsMap == null) {
-      _future = _completePureTextRecordsAsync(
-        table: table,
-        page: page,
-        pks: pks,
-        hasMore: hasMore,
-        simpleSelect: simpleSelect,
-        projected: true,
-        selected: selected,
-        fieldMeta: fieldMeta,
-        stopwatch: stopwatch,
-      );
-      return null;
-    }
-
-    return _buildQueryResult(
-      _materializePureTextRecords(
-        page: page,
-        recordsMap: recordsMap,
-        hasMore: hasMore,
-        simpleSelect: simpleSelect,
-        projected: true,
-        selected: selected,
-        fieldMeta: fieldMeta,
-        stopwatch: stopwatch,
-      ),
-    );
-  }
-
-  Future<ExecuteResult> _completePureTextRecordsAsync({
-    required TableContext table,
-    required List<WmbpHit> page,
-    required List<String> pks,
-    required bool hasMore,
-    required bool simpleSelect,
-    required bool projected,
-    required List<String>? selected,
-    required Map<String, dynamic> fieldMeta,
-    required Stopwatch stopwatch,
-  }) async {
-    final recordsMap =
-        await _db.tableDataManager.queryRecordsMapBatch(table, pks);
-    return _materializePureTextRecords(
-      page: page,
-      recordsMap: recordsMap,
-      hasMore: hasMore,
-      simpleSelect: simpleSelect,
-      projected: projected,
-      selected: selected,
-      fieldMeta: fieldMeta,
-      stopwatch: stopwatch,
-    );
-  }
-
-  ExecuteResult _materializePureTextRecords({
-    required List<WmbpHit> page,
-    required Map<String, Map<String, dynamic>> recordsMap,
-    required bool hasMore,
-    required bool simpleSelect,
-    required bool projected,
-    required List<String>? selected,
-    required Map<String, dynamic> fieldMeta,
-    required Stopwatch stopwatch,
-  }) {
-    final records = <Map<String, dynamic>>[];
-    final entries = <RetrievalEntry>[];
-    final pageLen = page.length;
-    final selectedCount = selected?.length ?? 0;
-    for (int i = 0; i < pageLen; i++) {
-      final hit = page[i];
-      final rec = recordsMap[hit.primaryKey];
-      if (rec == null) continue;
-      if (simpleSelect && selected != null) {
-        final projectedRecord = <String, dynamic>{};
-        for (int j = 0; j < selectedCount; j++) {
-          final f = selected[j];
-          final val = rec[f];
-          if (val != null) {
-            projectedRecord[f] = val;
-          } else if (rec.containsKey(f)) {
-            projectedRecord[f] = null;
-          }
-        }
-        records.add(projectedRecord);
-      } else {
-        records.add(rec);
-      }
-      final raw = WmbpScore.textRawScore(hit.rawUnits);
-      entries.add(RetrievalEntry(
-        score: WmbpScore.relevanceFromRaw(raw),
-        channel: RetrievalChannel.text,
-        rawScore: raw,
-        meta: fieldMeta,
-      ));
-    }
-    stopwatch.stop();
-    return ExecuteResult(
-      records: records,
-      retrieval: RetrievalContext(
-        entries: entries,
-        fusionMethod: null,
-      ),
-      hasMore: hasMore,
-      count: records.length,
-      isProjected: projected,
-      executionTimeMs: stopwatch.elapsedMilliseconds,
-    );
-  }
-
-  /// Pure [matchSparse] retrieval path - sync-first via [searchSparseSync].
-  Future<ExecuteResult?> _executePureMatchSparse(
-    ({
-      String field,
-      SparseVectorData query,
-      double weight,
-      double? minScore,
-    }) pure,
-  ) async {
-    final stopwatch = Stopwatch()..start();
-    final manager = _db.wmbpIndexManager;
-    if (manager == null) return null;
-
-    final table = _db.getTableContextSync(_tableName) ??
-        await _db.getTableContext(_tableName);
-    if (_db.migrationManager?.getPromoteRuntime(table.tableUid) != null) {
-      return null;
-    }
-
-    final effectiveLimit = _limit ?? _db.config.defaultQueryLimit;
-    if (effectiveLimit <= 0) return null;
-
-    final hits = manager.searchSparseSync(
-          table: table,
-          fieldName: pure.field,
-          query: pure.query,
-          topK: effectiveLimit,
-        ) ??
-        await manager.searchSparse(
-          table: table,
-          fieldName: pure.field,
-          query: pure.query,
-          topK: effectiveLimit,
-        );
-
-    var candidates = hits;
-    if (pure.minScore != null) {
-      final minScore = pure.minScore!;
-      candidates = [
-        for (final hit in candidates)
-          if (WmbpScore.relevanceFromRaw(
-                  WmbpScore.sparseRawScore(hit.rawUnits)) >=
-              minScore)
-            hit
-      ];
-    }
-
-    final hasMore = candidates.length >= effectiveLimit;
-    final page = candidates;
-
-    if (page.isEmpty) {
-      stopwatch.stop();
-      return ExecuteResult(
-        records: const [],
-        retrieval: const RetrievalContext(
-          entries: [],
-          fusionMethod: null,
-        ),
-        count: 0,
-        isProjected: true,
-        executionTimeMs: stopwatch.elapsedMilliseconds,
-      );
-    }
-
-    final selected = _selectedFields;
-    final bool fullRecord = selected == null || selected.isEmpty;
-    final pkField = table.schema.primaryKey;
-    final bool pkOnly =
-        !fullRecord && selected.length == 1 && selected.first == pkField;
-    final bool simpleSelect = !fullRecord && !pkOnly && !_hasComplexProjection;
-    final bool projected = fullRecord || pkOnly || simpleSelect;
-
-    final fieldName = pure.field;
-    final fieldMeta =
-        _pureSparseFieldMetaCache[fieldName] ??= {'field': fieldName};
-
-    if (pkOnly) {
-      final records = <Map<String, dynamic>>[];
-      final entries = <RetrievalEntry>[];
-      for (final hit in page) {
-        records.add(<String, dynamic>{pkField: hit.primaryKey});
-        final raw = WmbpScore.sparseRawScore(hit.rawUnits);
-        entries.add(RetrievalEntry(
-          score: WmbpScore.relevanceFromRaw(raw),
-          channel: RetrievalChannel.sparse,
-          rawScore: raw,
-          meta: fieldMeta,
-        ));
-      }
-      stopwatch.stop();
-      return ExecuteResult(
-        records: records,
-        retrieval: RetrievalContext(
-          entries: entries,
-          fusionMethod: null,
-        ),
-        hasMore: hasMore,
-        count: records.length,
-        isProjected: projected,
-        executionTimeMs: stopwatch.elapsedMilliseconds,
-      );
-    }
-
-    final pks = [for (final hit in page) hit.primaryKey];
-    final recordsMap =
-        _db.tableDataManager.queryRecordsMapBatchSync(table, pks) ??
-            await _db.tableDataManager.queryRecordsMapBatch(table, pks);
-    final records = <Map<String, dynamic>>[];
-    final entries = <RetrievalEntry>[];
-    for (final hit in page) {
-      final rec = recordsMap[hit.primaryKey];
-      if (rec == null) continue;
-      if (simpleSelect) {
-        final projectedRec = <String, dynamic>{};
-        for (final f in selected) {
-          if (rec.containsKey(f)) projectedRec[f] = rec[f];
-        }
-        records.add(projectedRec);
-      } else {
-        records.add(rec);
-      }
-      final raw = WmbpScore.sparseRawScore(hit.rawUnits);
-      entries.add(RetrievalEntry(
-        score: WmbpScore.relevanceFromRaw(raw),
-        channel: RetrievalChannel.sparse,
-        rawScore: raw,
-        meta: fieldMeta,
-      ));
-    }
-    stopwatch.stop();
-    return ExecuteResult(
-      records: records,
-      retrieval: RetrievalContext(
-        entries: entries,
-        fusionMethod: null,
-      ),
-      hasMore: hasMore,
-      count: records.length,
-      isProjected: projected,
-      executionTimeMs: stopwatch.elapsedMilliseconds,
-    );
-  }
-
-  QueryResult<Map<String, dynamic>>? _tryExecutePureMatchSparseSync(
-    ({
-      String field,
-      SparseVectorData query,
-      double weight,
-      double? minScore,
-    }) pure,
-  ) {
-    final stopwatch = Stopwatch()..start();
-    if (!_db.isInitialized) return null;
-    if (_extraAggregations.isNotEmpty ||
-        (_aggregations != null && _aggregations!.isNotEmpty) ||
-        (_pendingForeignKeyJoins != null &&
-            _pendingForeignKeyJoins!.isNotEmpty)) {
-      return null;
-    }
-    final manager = _db.wmbpIndexManager;
-    if (manager == null) return null;
-
-    final table = _db.getTableContextSync(_tableName);
-    if (table == null) return null;
-    if (_db.migrationManager?.getPromoteRuntime(table.tableUid) != null) {
-      return null;
-    }
-
-    final selected = _selectedFields;
-    final bool fullRecord = selected == null || selected.isEmpty;
-    final pkField = table.schema.primaryKey;
-    final bool pkOnly =
-        !fullRecord && selected.length == 1 && selected.first == pkField;
-    final bool simpleSelect = !fullRecord && !pkOnly && !_hasComplexProjection;
-    if (!pkOnly && !fullRecord && !simpleSelect) return null;
-
-    final effectiveLimit = _limit ?? _db.config.defaultQueryLimit;
-    if (effectiveLimit <= 0) return null;
-
-    final hits = manager.searchSparseSync(
-      table: table,
-      fieldName: pure.field,
-      query: pure.query,
-      topK: effectiveLimit,
-    );
-    if (hits == null) return null;
-
-    var candidates = hits;
-    if (pure.minScore != null) {
-      final minScore = pure.minScore!;
-      candidates = [
-        for (final hit in candidates)
-          if (WmbpScore.relevanceFromRaw(
-                  WmbpScore.sparseRawScore(hit.rawUnits)) >=
-              minScore)
-            hit
-      ];
-    }
-
-    final hasMore = candidates.length >= effectiveLimit;
-    final page = candidates;
-    final fieldName = pure.field;
-    final fieldMeta =
-        _pureSparseFieldMetaCache[fieldName] ??= {'field': fieldName};
-
-    if (page.isEmpty) {
-      stopwatch.stop();
-      return _buildQueryResult(
-        ExecuteResult(
-          records: const [],
-          retrieval: const RetrievalContext(
-            entries: [],
-            fusionMethod: null,
-          ),
-          count: 0,
-          isProjected: true,
-          executionTimeMs: stopwatch.elapsedMilliseconds,
-        ),
-      );
-    }
-
-    final records = <Map<String, dynamic>>[];
-    final entries = <RetrievalEntry>[];
-    if (pkOnly) {
-      for (final hit in page) {
-        records.add(<String, dynamic>{pkField: hit.primaryKey});
-        final raw = WmbpScore.sparseRawScore(hit.rawUnits);
-        entries.add(RetrievalEntry(
-          score: WmbpScore.relevanceFromRaw(raw),
-          channel: RetrievalChannel.sparse,
-          rawScore: raw,
-          meta: fieldMeta,
-        ));
-      }
-    } else {
-      final pks = [for (final hit in page) hit.primaryKey];
-      final recordsMap =
-          _db.tableDataManager.queryRecordsMapBatchSync(table, pks);
-      if (recordsMap == null) return null;
-      for (final hit in page) {
-        final rec = recordsMap[hit.primaryKey];
-        if (rec == null) continue;
-        if (simpleSelect) {
-          final projectedRec = <String, dynamic>{};
-          for (final f in selected) {
-            if (rec.containsKey(f)) projectedRec[f] = rec[f];
-          }
-          records.add(projectedRec);
-        } else {
-          records.add(rec);
-        }
-        final raw = WmbpScore.sparseRawScore(hit.rawUnits);
-        entries.add(RetrievalEntry(
-          score: WmbpScore.relevanceFromRaw(raw),
-          channel: RetrievalChannel.sparse,
-          rawScore: raw,
-          meta: fieldMeta,
-        ));
-      }
-    }
-    stopwatch.stop();
-    return _buildQueryResult(
-      ExecuteResult(
-        records: records,
-        retrieval: RetrievalContext(
-          entries: entries,
-          fusionMethod: null,
-        ),
-        hasMore: hasMore,
-        count: records.length,
-        isProjected: true,
-        executionTimeMs: stopwatch.elapsedMilliseconds,
-      ),
-    );
   }
 
   /// Get field alias, support "field as alias" or "table.field as alias" format

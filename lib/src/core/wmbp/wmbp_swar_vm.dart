@@ -25,7 +25,6 @@ abstract final class WmbpSwar {
       (lo & 0xFFFFFFFF) | ((hi & 0xFFFFFFFF) << 32);
 
   /// Bits 0..7 are set when that micro-block max is >= [reqQ8].
-  @pragma('vm:prefer-inline')
   static int evalMicroBlockMask(int lo, int hi, int reqQ8) {
     if (reqQ8 <= 1) return 0xFF;
     if (reqQ8 > 255) return 0x00;

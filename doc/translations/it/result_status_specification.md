@@ -311,6 +311,7 @@ A seconda dell'intervallo di `code` / `codeKey` e della sottoclasse specifica di
   | `23001`<br>`devLargeScaleOperationRequired` | Large-scale data operation requires `allowLargeScaleOperation()` (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `23002`<br>`devLargeScaleOperationNotAllowedInTransaction` | Large-scale data operation is not allowed inside a transaction (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `24001`<br>`devEngineIncompatible` | **Critico**: Versione del motore incompatibile | <ul><li>`primaryKey`: `null`</li></ul> |
+  | `24002`<br>`devModuleNotEnabled` | Modulo ToStore richiesto non abilitato (vettore / testo / sparse) | <ul><li>`primaryKey`: `null`</li><li>`target`: Tabella/indice (se presente)</li><li>`operation`: Nome operazione DDL/scrittura/query (se presente)</li></ul> |
   | `50003`<br>`sysTransactionLimitExceeded` | I dati memorizzati nel buffer della transazione superano il limite sicuro sotto pressione di memoria (Errore di sistema) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `50004`<br>`sysMigrationBatchExecutionFailed` | Errore di esecuzione del batch di migrazione (Errore di sistema) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `51001`<br>`sysTimeoutLockAcquisition` | Timeout di acquisizione del blocco (Errore di sistema) | <ul><li>`primaryKey`: Chiave target (se presente)</li><li>`target`: ID della risorsa di blocco</li><li>`operation`: `"acquire"`</li></ul> |
@@ -502,6 +503,7 @@ Fare riferimento alla tabella seguente per l'instradamento e l'analisi dello sta
 | **23001** | `DEV_LARGE_SCALE_OPERATION_REQUIRED` | `ResultType.devLargeScaleOperationRequired` | Errore dello Sviluppatore | Large-scale data operation requires `allowLargeScaleOperation()` to prevent OOM |
 | **23002** | `DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION` | `ResultType.devLargeScaleOperationNotAllowedInTransaction` | Developer Error | Large-scale data operation is not allowed inside a transaction |
 | **24001** | `DEV_ENGINE_INCOMPATIBLE` | `ResultType.devEngineIncompatible` | Errore dello Sviluppatore | **Critico**: Versione del motore incompatibile |
+| **24002** | `DEV_MODULE_NOT_ENABLED` | `ResultType.devModuleNotEnabled` | Errore dello Sviluppatore | Modulo ToStore richiesto non abilitato (vettore / testo / sparse) |
 | **30000** | `DEV_INVALID_SCHEMA` | `ResultType.devInvalidSchema` | Errore dello Sviluppatore | Definizione dello schema della tabella non valida |
 | **30001** | `DEV_INVALID_SCHEMA_TABLE_NAME` | `ResultType.devInvalidSchemaTableName` | Errore dello Sviluppatore | Convalida del nome della tabella non riuscita |
 | **30002** | `DEV_INVALID_SCHEMA_FIELD_NAME` | `ResultType.devInvalidSchemaFieldName` | Errore dello Sviluppatore | Convalida del nome del campo non riuscita |

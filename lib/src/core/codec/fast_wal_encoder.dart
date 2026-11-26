@@ -669,7 +669,6 @@ class FastWalBuffer {
     length += 4;
   }
 
-  @pragma('vm:prefer-inline')
   void writeInt32BEFast(int val) {
     if (length + 4 > _buffer.length) {
       ensureAvailable(4);
@@ -725,7 +724,6 @@ class FastWalBuffer {
   Uint8List get buffer => _buffer;
 
   /// Released on-disk map header: always map32.
-  @pragma('vm:prefer-inline')
   void writeMsgpackMapHeader(int count) {
     if (length + 5 > _buffer.length) {
       ensureAvailable(5);
@@ -738,7 +736,6 @@ class FastWalBuffer {
   }
 
   /// Hot path for short strings (field values in batchInsert are typically < 32).
-  @pragma('vm:prefer-inline')
   void writeShortString(String str) {
     final int len = str.length;
     if (len < 32) {
@@ -755,7 +752,6 @@ class FastWalBuffer {
     writeStringSafe(str);
   }
 
-  @pragma('vm:prefer-inline')
   void writeMsgpackInt(int val) {
     if (val >= 0 && val < 128) {
       writeUint8Fast(val);
@@ -774,7 +770,6 @@ class FastWalBuffer {
     writeInt64BE(val);
   }
 
-  @pragma('vm:prefer-inline')
   void writeTokenFast(Uint8List token) {
     final int tLen = token.length;
     if (length + tLen > _buffer.length) {
@@ -797,7 +792,6 @@ class FastWalBuffer {
     length = pos + tLen;
   }
 
-  @pragma('vm:prefer-inline')
   void writeStringSafe(String str) {
     final len = str.length;
     if (len == 0) {
@@ -831,7 +825,6 @@ class FastWalBuffer {
 
   /// Copies [str] as ASCII. Returns false without committing [length] if any
   /// code unit is non-ASCII, so the caller can roll back the MessagePack header.
-  @pragma('vm:prefer-inline')
   bool _tryWriteAsciiChars(String str, int len) {
     final b = _buffer;
     int pos = length;
@@ -1285,7 +1278,6 @@ class FastWalTableSession {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void _writePayload(
     FastWalBuffer buf,
     Map<String, dynamic> record,
@@ -1381,7 +1373,6 @@ class FastWalTableSession {
     return true;
   }
 
-  @pragma('vm:prefer-inline')
   static void _writeFieldValue(FastWalBuffer buf, dynamic val, DataType type) {
     if (val == null) {
       buf.writeUint8Fast(0xC0);

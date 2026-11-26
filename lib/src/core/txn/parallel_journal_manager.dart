@@ -34,7 +34,7 @@ import '../compute/yield_controller.dart';
 import '../engine/data_store_impl.dart';
 import '../maintenance/migration_manager.dart';
 import '../maintenance/resource_manager.dart';
-import '../ngh/ngh_page.dart';
+import '../codec/ngh_wire_constants.dart';
 import '../query/value_matcher.dart';
 import '../storage/storage_adapter.dart';
 import 'page_redo_log_codec.dart';
@@ -3213,7 +3213,7 @@ class ParallelJournalManager {
         int pageSize = 0;
         for (final v in pages.values) {
           if (v.isEmpty) continue;
-          if (NghLeafPage.isPkStructureRedoPayload(v)) continue;
+          if (NghWireConstants.isPkStructureRedoPayload(v)) continue;
           pageSize = v.length;
           break;
         }
@@ -3225,7 +3225,7 @@ class ParallelJournalManager {
           if (pg < 0) continue;
           final payload = pages[pg];
           if (payload == null || payload.isEmpty) continue;
-          if (NghLeafPage.isPkStructureRedoPayload(payload)) continue;
+          if (NghWireConstants.isPkStructureRedoPayload(payload)) continue;
           if (payload.length != pageSize) continue;
           writes.add(ByteWrite(offset: pg * pageSize, bytes: payload));
         }
@@ -3306,8 +3306,8 @@ class ParallelJournalManager {
         if (key.kind != PageRedoTreeKind.ngh) continue;
         if (key.indexUid.isEmpty) continue;
         final pages = e.value;
-        final hasNgPk = pages.values.any(
-            (v) => v.isNotEmpty && NghLeafPage.isPkStructureRedoPayload(v));
+        final hasNgPk = pages.values.any((v) =>
+            v.isNotEmpty && NghWireConstants.isPkStructureRedoPayload(v));
         if (!hasNgPk) continue;
 
         final tableContext = await _tableContextFromUid(key.tableUid);
@@ -3327,6 +3327,12 @@ class ParallelJournalManager {
 
       final recordsByTableIndex =
           <(TableUid, IndexUid), Map<String, Map<String, dynamic>>>{};
+      if (pass2Jobs.isNotEmpty && vim == null) {
+        _dataStore.requireVectorEngine(
+          tableName: pass2Jobs.first.tableContext.tableName,
+          operation: 'walRedoRecovery',
+        );
+      }
       if (vim != null && pass2Jobs.isNotEmpty) {
         // Table pages may already be durable (absent from this redo) while
         // leaf caches still hold torn pre-crash images. Drop them before the
@@ -3348,7 +3354,7 @@ class ParallelJournalManager {
               payloadsByTableIndex.putIfAbsent(gkey, () => <Uint8List>[]);
           for (final payload in job.pages.values) {
             if (payload.isNotEmpty &&
-                NghLeafPage.isPkStructureRedoPayload(payload)) {
+                NghWireConstants.isPkStructureRedoPayload(payload)) {
               list.add(payload);
             }
           }
@@ -3420,7 +3426,7 @@ class ParallelJournalManager {
               final payload = pages[pg];
               if (payload == null ||
                   payload.isEmpty ||
-                  !NghLeafPage.isPkStructureRedoPayload(payload)) {
+                  !NghWireConstants.isPkStructureRedoPayload(payload)) {
                 continue;
               }
               Uint8List? built;

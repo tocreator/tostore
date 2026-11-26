@@ -33,14 +33,14 @@
 - [Why ToStore](#why-choose-tostore) | [Key Features](#key-features) | [Installation Guide](#installation) | [KV Mode](#key-value-storage-kv) | [Table Mode](#structured-table-mode) | [Memory Mode](#memory-mode)
 - [Schema Definition](#schema-definition) | [Distributed Architecture](#distributed-architecture) | [Cascading Foreign Keys](#foreign-keys-and-cascading) | [Mobile/Desktop](#mobile-and-desktop-integration) | [Server/Agent](#server-and-agent-integration) | [Primary Key Algorithms](#primary-key-examples)
 - [Advanced Queries (JOIN)](#advanced-queries) | [Aggregation & Statistics](#aggregation-grouping-and-statistics) | [Complex Logic (QueryCondition)](#complex-logic-with-querycondition) | [Reactive Query (watch)](#reactive-query) | [Streaming Query](#streaming-query)
-- [Advanced KV](#advanced-key-value-operations-dbkv) | [Bulk Operations](#bulk-operations) | [Recovery Durability](#recovery-durability-guarantee) | [Hybrid Retrieval (Dense / Sparse / Text)](#vector-text-and-hybrid-retrieval) | [Table-level TTL](#table-level-ttl) | [Capacity Eviction](#capacity-eviction) | [Efficient Pagination](#query-and-efficient-pagination) | [Memory Probe & Sync Retrieval (peek)](#memory-probe-and-sync-retrieval-peek) | [Query Cache](#manual-query-result-caching) | [Atomic Expressions](#atomic-expressions) | [Transactions](#transactions)
-- [Administration](#administration-and-maintenance) | [Security Configuration](#security-configuration) | [Error Handling](#status-codes-and-error-handling) | [Performance & Diagnostics](#performance-and-experience) | [Contributing](#contributing) | [AI assistants](#for-ai-coding-assistants)
+- [Advanced KV](#advanced-key-value-operations-dbkv) | [Bulk Operations](#bulk-operations) | [Recovery Durability](#recovery-durability-guarantee) | [Hybrid Retrieval (Dense / Sparse / Full-Text)](#vector-full-text-and-hybrid-retrieval) | [Table-level TTL](#table-level-ttl) | [Capacity Eviction](#capacity-eviction) | [Efficient Pagination](#query-and-efficient-pagination) | [Memory Probe & Sync Retrieval (peek)](#memory-probe-and-sync-retrieval-peek) | [Query Cache](#manual-query-result-caching) | [Atomic Expressions](#atomic-expressions) | [Transactions](#transactions)
+- [Administration](#administration-and-maintenance) | [Security Configuration](#security-configuration) | [App Size Optimization](#app-size-optimization) | [Error Handling](#status-codes-and-error-handling) | [Performance & Diagnostics](#performance-and-experience) | [Contributing](#contributing) | [AI assistants](#for-ai-coding-assistants)
 
 ## Why Choose ToStore?
 
-ToStore is a modern data engine for the AGI era, covering local, edge, and cloud scenarios with a unified architecture. It unifies relational structured data, key-value, dense vectors, neural sparse vectors, and unstructured text; with built-in full-text search (lexical retrieval), vector search, neural sparse retrieval, and multimodal hybrid retrieval (multi-way recall fusion). Under the hood, operation and retrieval performance are logically decoupled from data scale—even an ordinary edge single machine can sustain ultra-large datasets, with capacity bounded by available disk storage.
+ToStore is a modern data engine for the AGI era, covering local, edge, and cloud scenarios with a unified architecture. It unifies relational structured data, key-value, dense vectors, neural sparse vectors, and unstructured text; with built-in full-text search (lexical retrieval), vector search, neural sparse retrieval, and multimodal hybrid retrieval—fusing semantic association with precise factual retrieval. Under the hood, operation and retrieval performance are logically decoupled from data scale—even an ordinary edge single machine can sustain ultra-large datasets, with capacity bounded by available disk storage.
 
-Runtime modeling and non-blocking execution paths keep architecture evolution always online: declarative schema changes, key rotation, and massive data refactoring complete seamlessly without downtime. It supports runtime table creation, dynamic memory evolution, and automated O&M, autonomous evolution, and continuous iteration—without interrupting service. Enterprise-grade capabilities include ACID transactions, complex relational queries (JOINs, cascading foreign keys), table-level TTL, capacity eviction (FIFO / LRU), aggregations, atomic expressions, encryption, multi-space isolation with global sharing, self-healing recovery, and a standardized status-code protocol—serving high-concurrency workloads, sandbox simulation, and multi-tenant scenarios, while naturally fitting agents' needs for memory metabolism, subject cognitive isolation, deterministic feedback, and self-correction.
+Runtime modeling and non-blocking execution paths keep architecture evolution always online: declarative schema changes, key rotation, and massive data refactoring complete seamlessly without downtime. It supports agent-driven autonomous modeling and dynamic memory evolution, plus automated O&M, autonomous evolution, and continuous iteration—without interrupting service. Enterprise-grade capabilities include ACID transactions, complex relational queries (JOINs, cascading foreign keys), table-level TTL, capacity eviction (FIFO / LRU), aggregations, atomic expressions, encryption, multi-space isolation with global sharing, self-healing recovery, and a standardized status-code protocol—serving high-concurrency workloads, sandbox simulation, and multi-tenant scenarios, while naturally fitting agents' needs for memory metabolism, subject cognitive isolation and collective knowledge sharing, deterministic feedback, and self-correction.
 
 As immersive open worlds, mixed reality, and always-on companion agents move into production, computing extends to the device edge: terminals become intelligent nodes for local generation, environmental awareness, real-time decisions, and data collaboration. Traditional databases struggle to satisfy low latency, high availability, offline-first, and online evolution at once. ToStore was built for this—with a built-in Self-Routing distributed node architecture and multiple distributed primary-key algorithms, nodes are highly autonomous and elastically horizontally scalable. Use it as a local standalone engine out of the box, or evolve into a cloud multi-node cluster with edge–cloud collaboration—providing a data foundation for multimodal interaction, short- and long-term memory, RAG, local knowledge bases, spatial modeling, and edge autonomous collaboration.
 
@@ -357,7 +357,7 @@ You can write common validation rules directly into `FieldSchema`, avoiding dupl
 - `createIndex`: create indexes for high-frequency filtering, sorting, or relationships
 - `fieldId` / `tableId`: assist rename detection for fields and tables during migration
 
-In addition, `unique: true` automatically creates a single-field unique index. `createIndex: true` and foreign keys automatically create single-field normal indexes. Use `indexes` when you need composite indexes, named indexes, or text / sparse / vector retrieval indexes.
+In addition, `unique: true` automatically creates a single-field unique index. `createIndex: true` and foreign keys automatically create single-field normal indexes. Use `indexes` when you need composite indexes, named indexes, or full-text / sparse / vector retrieval indexes. See [Which index to use](#vector-full-text-and-hybrid-retrieval) for strengths and typical scenarios.
 
 ### Schema Evolution
 
@@ -736,11 +736,21 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 ```
 
 
-### Vector, Text, and Hybrid Retrieval
+### Vector, Full-Text, and Hybrid Retrieval
 
-Lexical text, dense vector, and neural sparse retrieval share one query chain (`matchText` / `matchVector` / `matchSparse`): combine them with structured predicates on the same chain, or fuse multiple recall branches. Scores and channel diagnostics are returned in `QueryResult.retrieval`, aligned 1:1 with `data` records. When you only need primary keys and scores, prefer `.select(['id'])` (or your PK field name) so the engine skips hydrating full table records — otherwise hybrid retrieval materializes complete records (including large embeddings) and throughput can drop sharply. For dedicated ANN without filters or fusion, `db.vectorSearch(...)` returns `List<VectorSearchResult>` (primary key + score) with the same core search path.
+Full-text search (lexical retrieval), dense vector, and neural sparse retrieval share one query chain (`matchText` / `matchVector` / `matchSparse`): combine them with structured predicates on the same chain, or fuse multiple recall branches. Scores and channel diagnostics are returned in `QueryResult.retrieval`, aligned 1:1 with `data` records. When you only need primary keys and scores, prefer `.select(['id'])` (or your PK field name) so the engine skips hydrating full table records — otherwise hybrid retrieval materializes complete records (including large embeddings) and throughput can drop sharply. For dedicated ANN without filters or fusion, `db.vectorSearch(...)` returns `List<VectorSearchResult>` (primary key + score) with the same core search path.
 
-**Search visibility**: After insert/update/delete returns success, regular indexes, text indexes, and sparse indexes are immediately searchable. Vector search visibility is controlled by `ReadConsistency` (per-query `consistency`, or globally via `DataStoreConfig.defaultVectorReadConsistency`, default `auto`): after low-frequency or small writes, new vectors stay immediately searchable; during sustained high-frequency or large batch writes, `auto` prioritizes search throughput and new vectors become visible once background synchronization completes. Use `strong` when every latest write must be searchable immediately, or `eventual` when you only want synchronized index data.
+**Which index to use**:
+
+| Index | Best at | Typical use |
+| :--- | :--- | :--- |
+| Regular (B-tree) | Field equality / prefix / range | Status filters, PK/FK, sort and joins |
+| Full-text (lexical, `IndexType.text`) | Keyword/term hits within text (no embedding) | In-app search, on-device memory recall, RAG exact-term channel |
+| Dense vector (`IndexType.vector`) | Semantic similarity and paraphrase | Semantic search, general RAG neighbors |
+| Neural sparse (`IndexType.sparse`) | Weighted sparse semantics, more interpretable | Sparse retrieval; mix with full-text / dense |
+| Hybrid (multi-way on one chain) | Exact keyword match + semantic fallback | Production RAG, knowledge bases that must not miss hits |
+
+**Search visibility**: After insert/update/delete returns success, regular indexes, full-text indexes, and sparse indexes are immediately searchable. Vector search visibility is controlled by `ReadConsistency` (per-query `consistency`, or globally via `DataStoreConfig.defaultVectorReadConsistency`, default `auto`): after low-frequency or small writes, new vectors stay immediately searchable; during sustained high-frequency or large batch writes, `auto` prioritizes search throughput and new vectors become visible once background synchronization completes. Use `strong` when every latest write must be searchable immediately, or `eventual` when you only want synchronized index data.
 
 ```dart
 await db.createTables([
@@ -773,7 +783,7 @@ await db.createTables([
       ),
     ],
     indexes: [
-      IndexSchema(fields: ['content'], type: IndexType.text), // Lexical text index
+      IndexSchema(fields: ['content'], type: IndexType.text), // Full-text index (lexical)
       IndexSchema(fields: ['features'], type: IndexType.sparse), // Neural sparse index
       IndexSchema(
         fields: ['embedding'],
@@ -791,7 +801,7 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Lexical text retrieval (engine tokenizes TextQuery.text;
+// 1) Full-text search (lexical; engine tokenizes TextQuery.text;
 //    or use pre-tokenized TextQuery.terms / termsWeighted)
 final textHits = await db
     .query('documents')
@@ -859,7 +869,7 @@ final ann = await db.vectorSearch(
 
 | Channel | Field type | Index | Query API | Query value |
 | :--- | :--- | :--- | :--- | :--- |
-| Lexical text | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
+| Full-text (lexical) | `DataType.text` | `IndexType.text` | `matchText` / `orMatchText` | `TextQuery.text` / `terms` / `termsWeighted` |
 | Neural sparse | `DataType.sparse` | `IndexType.sparse` | `matchSparse` / `orMatchSparse` | `SparseVectorData` |
 | Dense vector | `DataType.vector` | `IndexType.vector` | `matchVector` / `orMatchVector` | `VectorData`, etc. |
 
@@ -1938,6 +1948,35 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### App Size Optimization
+
+By default, `ToStore.open()` and `ToStore.memory()` use `ToStoreModules.all`, enabling structured tables, KV, vector search, full-text search, and neural sparse retrieval out of the box. Together, vector, full-text, and neural sparse indexes only add about **1 ~ 1.3 MB** (per-ABI reference), so most apps can simply use the default configuration.
+
+If your app has strict binary size requirements and does not need certain retrieval capabilities, pass a narrower `ToStoreModules` preset at **every** `ToStore.open()` / `ToStore.memory()` call site across your project. In release builds across all platforms (Android, iOS, macOS, Windows, Linux, HarmonyOS, Web), unused retrieval capabilities are automatically removed from the build artifact:
+
+| Preset | Included Capabilities |
+| :--- | :--- |
+| `ToStoreModules.all` (default) | Structured tables + KV + vector + full-text + neural sparse |
+| `ToStoreModules.core` | Structured tables + KV only (smallest footprint) |
+| `ToStoreModules.vector` | Structured tables + KV + vector search |
+| `ToStoreModules.textSparse` | Structured tables + KV + full-text + neural sparse |
+| `presetA + presetB` | Freely combine any subset with `+` |
+
+```dart
+// Structured tables + KV only (unused retrieval capabilities are removed in release builds)
+final db = await ToStore.open(
+  dbPath: appDbPath,
+  modules: ToStoreModules.core,
+);
+
+// Or enable and combine only what you need:
+// modules: ToStoreModules.vector
+// modules: ToStoreModules.textSparse
+// modules: ToStoreModules.vector + ToStoreModules.textSparse
+```
+
+> **Note**: Attempting to create, write, or query a disabled vector, full-text, or sparse index immediately throws a clear `DbException` (`ResultType.devModuleNotEnabled`) rather than failing silently.
 
 ---
 

@@ -115,10 +115,14 @@ enum ResultType {
       'DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION',
       'Large-scale data operations are not allowed inside a transaction'),
 
-  // 240xx — Engine compatibility
+  // 240xx — Engine compatibility / optional modules
   devEngineIncompatible(
       24001, 'DEV_ENGINE_INCOMPATIBLE', 'Engine version incompatible',
       isCritical: true),
+
+  /// Optional capability missing (`ToStoreModules.vector` / `textSparse`, etc.).
+  devModuleNotEnabled(24002, 'DEV_MODULE_NOT_ENABLED',
+      'Required ToStore module is not enabled'),
 
   // 300xx — Schema definition validation (static)
   devInvalidSchema(

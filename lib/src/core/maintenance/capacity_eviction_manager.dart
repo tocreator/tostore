@@ -152,7 +152,6 @@ class CapacityEvictionManager {
   /// Call sites: durable PJM flush; memory-mode batch insert only. If a cycle
   /// is already running or scheduled, skip. Idle: memory ~30s / disk ~1 min
   /// crontab (memory `maxBytes` avg is warmed on that poll, not on writes).
-  @pragma('vm:prefer-inline')
   void maybeWakeAfterGrowth(TableContext table) {
     if (!_cleanupRegistered || _dataStore.isClosing) return;
     if (_cleanupRunning || _backlogPending || _resumeTimer != null) return;

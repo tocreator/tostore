@@ -1,3 +1,5 @@
+import '../../model/text_query.dart';
+
 /// Zero-dependency segmenter: Unicode word spans plus CJK unigram/bigram.
 abstract final class WmbpTokenizer {
   /// Tokenizes [text] directly into [counts] without buffering CJK runs.
@@ -81,18 +83,7 @@ abstract final class WmbpTokenizer {
 
   /// Trims whitespace and folds ASCII uppercase characters to lowercase so
   /// pre-tokenized terms match indexed casing without splitting compound terms.
-  static String normalizeTerm(String term) {
-    final String trimmed = term.trim();
-    if (trimmed.isEmpty) return '';
-    final int len = trimmed.length;
-    for (int i = 0; i < len; i++) {
-      final int cu = trimmed.codeUnitAt(i);
-      if (cu >= 0x41 && cu <= 0x5A) {
-        return trimmed.toLowerCase();
-      }
-    }
-    return trimmed;
-  }
+  static String normalizeTerm(String term) => TextQuery.normalizeTerm(term);
 
   static bool isWordUnit(int cu) {
     return (cu >= 0x30 && cu <= 0x39) ||

@@ -26,8 +26,8 @@ import 'package:tostore/tostore.dart';
 
 | Symbol | Status | Notes |
 | :--- | :--- | :--- |
-| `ToStore.open` | documented in Lifecycle | Preferred |
-| `ToStore.memory` | documented in Lifecycle | Preferred |
+| `ToStore.open` | documented in Lifecycle | Preferred (all capabilities enabled by default; pass `modules` via `ToStoreModules` to slim release builds) |
+| `ToStore.memory` | documented in Lifecycle | Preferred (all capabilities enabled by default; pass `modules` via `ToStoreModules` to slim release builds) |
 | `ToStore(...)` | deprecated | MUST NOT in new code |
 | `ToStore.setLogConfig` | Admin | Global logger |
 

@@ -1,4 +1,3 @@
-import '../core/wmbp/wmbp_tokenizer.dart';
 import 'db_exception.dart';
 import 'result_status.dart';
 import 'result_type.dart';
@@ -68,10 +67,25 @@ class TextQuery {
   /// Whether this query carries pre-tokenized terms.
   bool get isPreTokenized => weightedTerms != null;
 
+  /// Trims whitespace and folds ASCII uppercase characters to lowercase so
+  /// pre-tokenized terms match indexed casing without splitting compound terms.
+  static String normalizeTerm(String term) {
+    final String trimmed = term.trim();
+    if (trimmed.isEmpty) return '';
+    final int len = trimmed.length;
+    for (int i = 0; i < len; i++) {
+      final int cu = trimmed.codeUnitAt(i);
+      if (cu >= 0x41 && cu <= 0x5A) {
+        return trimmed.toLowerCase();
+      }
+    }
+    return trimmed;
+  }
+
   static Map<String, double> _normalize(Iterable<TextTerm> terms) {
     final weights = <String, double>{};
     for (final item in terms) {
-      final normalized = WmbpTokenizer.normalizeTerm(item.term);
+      final normalized = normalizeTerm(item.term);
       if (normalized.isEmpty) {
         throw DbException([
           InvalidArgumentStatus(

@@ -145,6 +145,7 @@ class KeyMigrationRunner {
           dbPath: primaryInstance.config.dbPath,
           dbName: primaryInstance.config.dbName,
           config: primaryInstance.config.copyWith(spaceName: space),
+          modules: primaryInstance.modules,
           isMigrationInstance: true,
         );
 
@@ -298,6 +299,7 @@ class KeyMigrationRunner {
         dbPath: primary.config.dbPath,
         dbName: primary.config.dbName,
         config: primary.config.copyWith(spaceName: space),
+        modules: primary.modules,
         isMigrationInstance: true,
       );
       try {

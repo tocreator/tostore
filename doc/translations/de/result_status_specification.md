@@ -311,6 +311,7 @@ Abhängig vom Bereich von `code` / `codeKey` und der spezifischen Unterklasse vo
   | `23001`<br>`devLargeScaleOperationRequired` | Large-scale data operation requires `allowLargeScaleOperation()` (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `23002`<br>`devLargeScaleOperationNotAllowedInTransaction` | Large-scale data operation is not allowed inside a transaction (Developer Error) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `24001`<br>`devEngineIncompatible` | **Kritisch**: Engine-Version inkompatibel | <ul><li>`primaryKey`: `null`</li></ul> |
+  | `24002`<br>`devModuleNotEnabled` | Erforderliches ToStore-Modul ist nicht aktiviert (Vektor / Text / Sparse) | <ul><li>`primaryKey`: `null`</li><li>`target`: Tabelle/Index (falls vorhanden)</li><li>`operation`: DDL-/Schreib-/Abfrageoperationsname (falls vorhanden)</li></ul> |
   | `50003`<br>`sysTransactionLimitExceeded` | Transaktionspufferdaten überschreiten bei Speicherdruck den sicheren Grenzwert (Systemfehler) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `50004`<br>`sysMigrationBatchExecutionFailed` | Chargenmigration-Ausführung fehlgeschlagen (Systemfehler) | <ul><li>`primaryKey`: `null`</li></ul> |
   | `51001`<br>`sysTimeoutLockAcquisition` | Timeout beim Sperrenerwerb (Systemfehler) | <ul><li>`primaryKey`: Zielschlüssel (falls vorhanden)</li><li>`target`: ID der gesperrten Ressource</li><li>`operation`: `"acquire"`</li></ul> |
@@ -502,6 +503,7 @@ Die genaue Zuordnung der Status-Routings und -Parsings entnehmen Sie bitte der f
 | **23001** | `DEV_LARGE_SCALE_OPERATION_REQUIRED` | `ResultType.devLargeScaleOperationRequired` | Entwicklerfehler | Large-scale data operation requires `allowLargeScaleOperation()` to prevent OOM |
 | **23002** | `DEV_LARGE_SCALE_OPERATION_NOT_ALLOWED_IN_TRANSACTION` | `ResultType.devLargeScaleOperationNotAllowedInTransaction` | Developer Error | Large-scale data operation is not allowed inside a transaction |
 | **24001** | `DEV_ENGINE_INCOMPATIBLE` | `ResultType.devEngineIncompatible` | Entwicklerfehler | **Kritisch**: Engine-Version inkompatibel |
+| **24002** | `DEV_MODULE_NOT_ENABLED` | `ResultType.devModuleNotEnabled` | Entwicklerfehler | Erforderliches ToStore-Modul ist nicht aktiviert (Vektor / Text / Sparse) |
 | **30000** | `DEV_INVALID_SCHEMA` | `ResultType.devInvalidSchema` | Entwicklerfehler | Ungültige Tabellenschemadefinition |
 | **30001** | `DEV_INVALID_SCHEMA_TABLE_NAME` | `ResultType.devInvalidSchemaTableName` | Entwicklerfehler | Tabellenname-Validierung fehlgeschlagen |
 | **30002** | `DEV_INVALID_SCHEMA_FIELD_NAME` | `ResultType.devInvalidSchemaFieldName` | Entwicklerfehler | Feldname-Validierung fehlgeschlagen |

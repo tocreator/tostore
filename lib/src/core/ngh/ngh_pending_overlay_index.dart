@@ -1141,7 +1141,6 @@ final class NghPendingOverlayIndex {
     return false;
   }
 
-  @pragma('vm:prefer-inline')
   void _compactSingleDirtyLeaf(NghLeafPage leaf) {
     final total = leaf.slots.length;
     if (total == 0) return;
@@ -1829,7 +1828,6 @@ final class NghPendingOverlayIndex {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void _rescoreAndPushSlot({
     required NghLeafSlot slot,
     required String pk,
@@ -2041,7 +2039,6 @@ final class NghPendingOverlayIndex {
     return _leafPages[id.pageNo];
   }
 
-  @pragma('vm:prefer-inline')
   int _allocNodeId() {
     final id = _nextNodeId++;
     if (id >= _visitedTag.length) {
@@ -2075,7 +2072,6 @@ final class NghPendingOverlayIndex {
     }
   }
 
-  @pragma('vm:prefer-inline')
   void _relocatePlacement(
     String pk,
     NghLeafPage oldPage,
@@ -2198,7 +2194,6 @@ final class _OverlayTopKHeap {
     _size = 0;
   }
 
-  @pragma('vm:prefer-inline')
   void push({
     required String pk,
     required double distance,

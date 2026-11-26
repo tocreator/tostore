@@ -114,7 +114,6 @@ final class CandidateMinHeapIP {
     minScore = -1e9;
   }
 
-  @pragma('vm:prefer-inline')
   void push(int id, double score) {
     if (size >= capacity) {
       if (score <= scores[1]) return;
@@ -187,7 +186,6 @@ final class SlotCandidateHeap {
     minScore = -1e9;
   }
 
-  @pragma('vm:prefer-inline')
   void push(NghLeafSlot slot, double score) {
     if (size >= capacity) {
       if (score <= scores[1]) return;
@@ -260,7 +258,6 @@ final class BranchMinHeap {
     minScore = -1e9;
   }
 
-  @pragma('vm:prefer-inline')
   void push(CentroidBranchEntry entry, double score) {
     if (size >= capacity) {
       if (score <= scores[1]) return;
@@ -922,7 +919,6 @@ class NghGraphEngine {
   }
 
   /// Resolve an L1 page: dirty overlay → TreeCache → null (caller hydrates).
-  @pragma('vm:prefer-inline')
   NghNavBTreePage? _resolveNavInternalPage({
     required TableUid tableUid,
     required IndexUid indexUid,
@@ -2322,7 +2318,6 @@ class NghGraphEngine {
 
   /// Write normalized 48-D routing sketch into [out] (no allocation).
   /// Pass resident [fullSimd]/[outSimd] to avoid per-query typed-data views.
-  @pragma('vm:prefer-inline')
   static void _extractLow48Into(
     Float32List full,
     Float32List out, {
@@ -6550,7 +6545,6 @@ class NghGraphEngine {
     _scaleFloat32Into(v, out, 1.0 / sqrt(norm));
   }
 
-  @pragma('vm:prefer-inline')
   void _scaleFloat32Into(Float32List v, Float32List out, double inv) {
     final len = min(v.length, out.length);
     final n = len >> 2;
