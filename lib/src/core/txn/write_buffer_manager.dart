@@ -49,6 +49,8 @@ class WriteBufferManager {
 
   bool get isEmpty => _writeQueue.isEmpty;
   int get queueLength => _writeQueue.length;
+  TableUid? get peekFirstTableUid =>
+      _writeQueue.isEmpty ? null : _writeQueue.first.tableUid;
 
   bool hasPendingWritesForUid(TableUid tableUid) =>
       trees.hasPendingWritesForUid(tableUid);
@@ -669,6 +671,45 @@ class WriteBufferManager {
     }
     _emitSizeChanged();
     return result;
+  }
+
+  /// Pop up to [maxCount] entries while staying within [maxByteBudget].
+  /// Always pops at least one entry when the queue is non-empty.
+  ///
+  /// Uses a single-slot [lastUid] cache so single-table batches pay zero map
+  /// lookups or allocations per entry.
+  ({List<WriteQueueEntry> entries, int estimatedBytes}) popBatchByBudget({
+    required int maxByteBudget,
+    required int maxCount,
+    required int Function(TableUid tableUid) resolveEntryBytes,
+  }) {
+    if (_writeQueue.isEmpty || maxCount <= 0) {
+      return (entries: const <WriteQueueEntry>[], estimatedBytes: 0);
+    }
+    final result = <WriteQueueEntry>[];
+    var usedBytes = 0;
+    TableUid? lastUid;
+    var lastCost = 0;
+
+    while (_writeQueue.isNotEmpty && result.length < maxCount) {
+      final head = _writeQueue.first;
+      final uid = head.tableUid;
+      final int cost;
+      if (lastUid == uid) {
+        cost = lastCost;
+      } else {
+        cost = resolveEntryBytes(uid);
+        lastUid = uid;
+        lastCost = cost;
+      }
+      if (result.isNotEmpty && usedBytes + cost > maxByteBudget) {
+        break;
+      }
+      result.add(_writeQueue.removeFirst());
+      usedBytes += cost;
+    }
+    _emitSizeChanged();
+    return (entries: result, estimatedBytes: usedBytes);
   }
 
   void requeueFront(List<WriteQueueEntry> entries) {

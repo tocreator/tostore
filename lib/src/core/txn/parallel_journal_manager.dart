@@ -27,6 +27,7 @@ import '../../model/table_context.dart';
 import '../../model/table_identity.dart';
 import '../../model/table_schema.dart';
 import '../../model/wal_pointer.dart';
+import '../codec/ngh_wire_constants.dart';
 import '../compute/cpu_work_chunk.dart';
 import '../compute/wal_decode_batch_runner.dart';
 import '../compute/workload_scheduler.dart';
@@ -34,7 +35,6 @@ import '../compute/yield_controller.dart';
 import '../engine/data_store_impl.dart';
 import '../maintenance/migration_manager.dart';
 import '../maintenance/resource_manager.dart';
-import '../codec/ngh_wire_constants.dart';
 import '../query/value_matcher.dart';
 import '../storage/storage_adapter.dart';
 import 'page_redo_log_codec.dart';
@@ -125,42 +125,87 @@ class ParallelJournalManager {
     }
   }
 
+  static int _getMaxBatchCountForNormal() {
+    if (PlatformHandler.isWeb) {
+      return 10000;
+    } else if (PlatformHandler.isServerEnvironment) {
+      return 500000;
+    } else {
+      return 200000;
+    }
+  }
+
+  static int _getMaxBatchCountForHeavy() {
+    if (PlatformHandler.isWeb) {
+      return 5000;
+    } else if (PlatformHandler.isServerEnvironment) {
+      return 80000;
+    } else {
+      return 50000;
+    }
+  }
+
+  /// Effective flush batch byte budget derived from the platform ideal target
+  /// ([_getTargetFlushBatchBytes]) and configured [ResourceManager] memory budget.
+  ///
+  /// Keeps batch sizing stable across sustained inserts so flush throughput
+  /// does not collapse into tiny dispersed-page writes when memory usage rises
+  /// (memory relief is owned by cache eviction + enqueue backpressure, not by
+  /// starving the flush pump):
+  /// - `normal` / `warning`: scale stably by [ResourceManager.memoryThresholdInMB]
+  ///   (4% of budget, clamped to `[1x, 2x]` on mobile and `[1x, 4x]` on desktop/server).
+  /// - `critical`: fall back to the safe `1x` platform baseline ([baseTarget]),
+  ///   never below it.
+  int _getEffectiveFlushBatchBytes() {
+    final int baseTarget = _getTargetFlushBatchBytes();
+    final rm = _dataStore.resourceManager;
+    if (rm == null || PlatformHandler.isWeb) {
+      return baseTarget;
+    }
+    if (rm.memoryStatus == ResourceStatus.critical) {
+      return baseTarget;
+    }
+    final int budgetMB = rm.memoryThresholdInMB;
+    if (budgetMB <= 0) return baseTarget;
+    // Allow up to 4% of configured memory budget per batch (peak ~2.5x => ~10%),
+    // clamped between 1x baseline (mobile/low-RAM) and 4x baseline (high-RAM).
+    final int byMemory = (budgetMB * 1024 * 1024) ~/ 25;
+    final int maxTarget =
+        PlatformHandler.isMobile ? baseTarget * 2 : baseTarget * 4;
+    return byMemory.clamp(baseTarget, maxTarget);
+  }
+
   /// Cached effective write batch size.
   int _cachedEffectiveWriteBatchSize = 50000;
 
   /// Cached busy threshold for fast backpressure evaluation.
   int _cachedBusyThreshold = 150000;
 
+  /// Last pending-aware bytes/record used for batch size / headroom (O(1) read).
+  int _cachedFlushAvgBytes = 200;
+
   /// Recompute batch size and busy threshold when relevant state changes.
   ///
-  /// Executed on startup, after average record size sampling, or when vector
-  /// pending writes toggle between empty and non-empty.
+  /// Call sites: startup, after average sampling, and **each flush pump turn
+  /// before popBatch** so pending heavy indexes (vector/WMBP) and per-table
+  /// floors reshape the batch without scanning every record.
   void _recomputeBatchSizeAndBusyThreshold() {
-    final int targetBytes = _getTargetFlushBatchBytes();
-    final int avgBytes =
-        _averageRecordSizeBytes > 0 ? _averageRecordSizeBytes : 200;
-    final int calculated = targetBytes ~/ avgBytes;
-    final pendingHasVector = _pendingFlushTouchesVectorIndex();
-    if (pendingHasVector) {
-      if (PlatformHandler.isWeb) {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(500, 5000);
-      } else if (PlatformHandler.isMobile) {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(10000, 50000);
-      } else if (PlatformHandler.isServerEnvironment) {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(10000, 80000);
-      } else {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(10000, 50000);
-      }
+    final int targetBytes = _getEffectiveFlushBatchBytes();
+    final pendingUids = _bufferManager.queueLength > 0
+        ? _bufferManager.bufferTrees.listPendingTableUids()
+        : const <TableUid>[];
+    final int avgBytes = _resolvePendingFlushAvgBytes(pendingUids);
+    _cachedFlushAvgBytes = avgBytes;
+    final int calculated = max(1, targetBytes ~/ avgBytes);
+    final pendingHasHeavy = _pendingFlushTouchesHeavyIndex(pendingUids);
+    if (pendingHasHeavy) {
+      final int minHeavy = PlatformHandler.isWeb ? 200 : 500;
+      _cachedEffectiveWriteBatchSize =
+          calculated.clamp(minHeavy, _getMaxBatchCountForHeavy());
     } else {
-      if (PlatformHandler.isWeb) {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(500, 10000);
-      } else if (PlatformHandler.isMobile) {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(50000, 200000);
-      } else if (PlatformHandler.isServerEnvironment) {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(50000, 500000);
-      } else {
-        _cachedEffectiveWriteBatchSize = calculated.clamp(50000, 200000);
-      }
+      final int minNormal = PlatformHandler.isWeb ? 200 : 500;
+      _cachedEffectiveWriteBatchSize =
+          calculated.clamp(minNormal, _getMaxBatchCountForNormal());
     }
 
     final rm = _dataStore.resourceManager;
@@ -169,7 +214,7 @@ class ParallelJournalManager {
     final int maxPendingByMemory = availableBytes ~/ avgBytes;
     final int currentBatchSize = _cachedEffectiveWriteBatchSize;
     _cachedBusyThreshold =
-        maxPendingByMemory.clamp(currentBatchSize * 3, currentBatchSize * 10);
+        maxPendingByMemory.clamp(currentBatchSize * 3, currentBatchSize * 8);
   }
 
   /// Dynamically calculated writeBatchSize based on target bytes and average record size.
@@ -177,17 +222,57 @@ class ParallelJournalManager {
   /// O(1) access to cached batch size.
   int get effectiveWriteBatchSize => _cachedEffectiveWriteBatchSize;
 
-  /// True when the WAL flush queue is non-empty and pending buffer still holds
-  /// records for at least one vector-indexed table.
+  /// Effective bytes/record for this flush turn from pending tables.
   ///
-  /// O(1) check using [_bufferManager.hasPendingVectorWrites].
-  bool _pendingFlushTouchesVectorIndex() {
-    if (_bufferManager.queueLength == 0) return false;
+  /// Uses per-table capacity samples and schema floors so neither tiny B-trees
+  /// nor a previous high-dim vector turn can pollute the current turn.
+  /// Falls back to global EWMA only for tables that have no own sample/floor.
+  int _resolvePendingFlushAvgBytes(List<TableUid> pendingUids) {
+    final fallback =
+        _averageRecordSizeBytes > 0 ? _averageRecordSizeBytes : 200;
+    if (pendingUids.isEmpty) return fallback;
+    final tdm = _dataStore.tableDataManager;
+    var maxEst = 0;
+    var hasUnknown = false;
+    for (final uid in pendingUids) {
+      final est = tdm.estimateFlushBytesPerRecordForUid(uid);
+      if (est > 0) {
+        if (est > maxEst) maxEst = est;
+      } else {
+        hasUnknown = true;
+      }
+    }
+    if (maxEst <= 0) return fallback;
+    return hasUnknown && fallback > maxEst ? fallback : maxEst;
+  }
+
+  /// Per-entry effective byte cost for budgeted queue pop (O(1) cached lookup).
+  ///
+  /// Enforces both per-table byte size and heavy-index max-count cap in one
+  /// scalar so mixed queues never split 100k small rows into 500-row flushes.
+  int _resolvePopEntryCostBytes(
+    TableUid tableUid, {
+    required int fallbackAvg,
+    required int heavyCategoryFloor,
+  }) {
+    final est =
+        _dataStore.tableDataManager.estimateFlushBytesPerRecordForUid(tableUid);
+    var cost = est > 0 ? est : fallbackAvg;
     final schemaMgr = _dataStore.tableMetaManager;
-    if (schemaMgr == null || !schemaMgr.hasAnyVectorIndex) return false;
-    final pendingUids = _bufferManager.bufferTrees.listPendingTableUids();
+    if (schemaMgr != null &&
+        schemaMgr.hasHeavyIndexForUid(tableUid) &&
+        cost < heavyCategoryFloor) {
+      cost = heavyCategoryFloor;
+    }
+    return cost > 32 ? cost : 32;
+  }
+
+  /// True when pending buffer holds records for at least one heavy-index table.
+  bool _pendingFlushTouchesHeavyIndex(List<TableUid> pendingUids) {
     if (pendingUids.isEmpty) return false;
-    return schemaMgr.anyOfTablesHasVectorIndex(pendingUids);
+    final schemaMgr = _dataStore.tableMetaManager;
+    if (schemaMgr == null || !schemaMgr.hasAnyHeavyIndex) return false;
+    return schemaMgr.anyOfTablesHasHeavyIndex(pendingUids);
   }
 
   /// Total records pending persistence: queued in buffer + actively in-flight flushing.
@@ -195,13 +280,11 @@ class ParallelJournalManager {
 
   /// Estimated heap for pending + in-flight flush records (bytes).
   ///
-  /// Uses the running average record size (same basis as flush headroom).
-  /// Does not include temporary grouping/classify structures — callers that
-  /// need a safety margin should apply their own factor (e.g. ×1.5).
-  int get estimatedPendingFlushBytes {
-    final avg = _averageRecordSizeBytes > 0 ? _averageRecordSizeBytes : 200;
-    return totalPending * avg;
-  }
+  /// Uses last pending-aware average from [_recomputeBatchSizeAndBusyThreshold]
+  /// (same basis as flush headroom). Does not include temporary
+  /// grouping/classify structures — callers needing margin apply their own factor.
+  int get estimatedPendingFlushBytes =>
+      totalPending * (_cachedFlushAvgBytes > 0 ? _cachedFlushAvgBytes : 200);
 
   /// Flush busy threshold calculated from 30% of ResourceManager memory threshold.
   ///
@@ -883,12 +966,17 @@ class ParallelJournalManager {
     // The check above (isRecovering) handles the recursion case, but we keep the explicit
     // recoveryBatchContext check for clarity and safety.
 
-    final batchSize = batchSizeOverride ?? effectiveWriteBatchSize;
     bool firstIteration = true;
 
     while (_running &&
         (!_bufferManager.isEmpty ||
             !_dataStore.backgroundWriteScheduler.isEmpty)) {
+      // Resize each turn from pending composition (heavy indexes / dims).
+      // Override (recovery) keeps a fixed size for the whole drain.
+      if (batchSizeOverride == null) {
+        _recomputeBatchSizeAndBusyThreshold();
+      }
+      final batchSize = batchSizeOverride ?? effectiveWriteBatchSize;
       List<WriteQueueEntry> batch = const <WriteQueueEntry>[];
       try {
         // This is the first iteration, we need to ensure at least one batch is flushed.
@@ -926,38 +1014,145 @@ class ParallelJournalManager {
 
         final int backgroundRecordsCount;
         List<BackgroundWriteEntry> bgEntries = const [];
+        int poppedEstimatedBytes = 0;
 
         final hasBackground = !_dataStore.backgroundWriteScheduler.isEmpty;
-        int normalBatchSize = batchSize;
-        int backgroundLimit = 0;
+        final int targetBytes = _getEffectiveFlushBatchBytes();
+        final int fallbackAvg =
+            _averageRecordSizeBytes > 0 ? _averageRecordSizeBytes : 200;
 
-        // Allocate quota: reserve 10% for background task if it has work
-        if (hasBackground) {
-          final int minBgLimit = (batchSize * 0.1).ceil();
-          normalBatchSize = batchSize - minBgLimit;
-          backgroundLimit = minBgLimit;
-        }
-
-        // Pop normal batch from buffer manager
-        if (normalBatchSize > 0) {
-          batch = _bufferManager.popBatch(normalBatchSize);
-        }
-
-        // Poll background write entries using the remaining budget
-        if (hasBackground) {
-          final remainingCapacity = batchSize - batch.length;
-          if (remainingCapacity > backgroundLimit) {
-            backgroundLimit = remainingCapacity;
+        if (batchSizeOverride != null) {
+          // Recovery drain: keep exact count override.
+          int normalBatchSize = batchSize;
+          int backgroundLimit = 0;
+          if (hasBackground) {
+            final int minBgLimit = (batchSize * 0.1).ceil();
+            normalBatchSize = batchSize - minBgLimit;
+            backgroundLimit = minBgLimit;
           }
-          bgEntries = _dataStore.backgroundWriteScheduler
-              .pollBackgroundWriteEntries(backgroundLimit);
+          if (normalBatchSize > 0) {
+            batch = _bufferManager.popBatch(normalBatchSize);
+            poppedEstimatedBytes = batch.length *
+                (_cachedFlushAvgBytes > 0 ? _cachedFlushAvgBytes : fallbackAvg);
+          }
+          if (hasBackground) {
+            final remainingCapacity = batchSize - batch.length;
+            if (remainingCapacity > backgroundLimit) {
+              backgroundLimit = remainingCapacity;
+            }
+            bgEntries = _dataStore.backgroundWriteScheduler
+                .pollBackgroundWriteEntries(backgroundLimit);
+            if (bgEntries.length < backgroundLimit &&
+                batch.length < normalBatchSize) {
+              final extraNormalLimit = backgroundLimit - bgEntries.length;
+              final extraNormal = _bufferManager.popBatch(extraNormalLimit);
+              batch = [...batch, ...extraNormal];
+              poppedEstimatedBytes += extraNormal.length *
+                  (_cachedFlushAvgBytes > 0
+                      ? _cachedFlushAvgBytes
+                      : fallbackAvg);
+            }
+          }
+        } else {
+          // Online / drain flush:
+          // - Single-table fast path: O(1) count calc -> direct popBatch (zero per-entry overhead).
+          // - Mixed-table path: popBatchByBudget so heavy rows never split 100k small rows.
+          final int maxNormalCount = _getMaxBatchCountForNormal();
+          final int heavyCategoryFloor =
+              max(1, targetBytes ~/ _getMaxBatchCountForHeavy());
+          int resolveCost(TableUid uid) => _resolvePopEntryCostBytes(
+                uid,
+                fallbackAvg: fallbackAvg,
+                heavyCategoryFloor: heavyCategoryFloor,
+              );
 
-          // If background entries are less than limit, give excess capacity back to normal writes
-          if (bgEntries.length < backgroundLimit &&
-              batch.length < normalBatchSize) {
-            final extraNormalLimit = backgroundLimit - bgEntries.length;
-            final extraNormal = _bufferManager.popBatch(extraNormalLimit);
-            batch = [...batch, ...extraNormal];
+          // Re-check pending tables after tail wait (sync, O(pending tables)).
+          final currentPendingUids = _bufferManager.isEmpty
+              ? const <TableUid>[]
+              : _bufferManager.bufferTrees.listPendingTableUids();
+          final TableUid? singlePendingUid = currentPendingUids.length == 1 &&
+                  _bufferManager.peekFirstTableUid == currentPendingUids.first
+              ? currentPendingUids.first
+              : null;
+          final int singleTableCost =
+              singlePendingUid != null ? resolveCost(singlePendingUid) : 0;
+
+          int normalByteBudget = targetBytes;
+          int backgroundLimit = 0;
+          int bgAvg =
+              _cachedFlushAvgBytes > 0 ? _cachedFlushAvgBytes : fallbackAvg;
+          if (hasBackground) {
+            // Re-resolve avg from post-wait pending tables so a heavy table
+            // arriving during tail wait cannot inherit an oversized bg quota.
+            if (currentPendingUids.isNotEmpty) {
+              bgAvg = _resolvePendingFlushAvgBytes(currentPendingUids);
+              _cachedFlushAvgBytes = bgAvg;
+            }
+            normalByteBudget = max(1, (targetBytes * 9) ~/ 10);
+            final int reservedBgBytes = max(1, targetBytes - normalByteBudget);
+            backgroundLimit = max(1, reservedBgBytes ~/ bgAvg);
+          }
+
+          if (normalByteBudget > 0 && !_bufferManager.isEmpty) {
+            if (singlePendingUid != null) {
+              final int count = min(
+                maxNormalCount,
+                max(1, normalByteBudget ~/ singleTableCost),
+              );
+              batch = _bufferManager.popBatch(count);
+              poppedEstimatedBytes = batch.length * singleTableCost;
+            } else {
+              final popped = _bufferManager.popBatchByBudget(
+                maxByteBudget: normalByteBudget,
+                maxCount: maxNormalCount,
+                resolveEntryBytes: resolveCost,
+              );
+              batch = popped.entries;
+              poppedEstimatedBytes = popped.estimatedBytes;
+            }
+          }
+
+          if (hasBackground) {
+            final int remainingBytes = targetBytes - poppedEstimatedBytes;
+            final int remainingBgByBytes =
+                remainingBytes > 0 ? max(1, remainingBytes ~/ bgAvg) : 0;
+            if (remainingBgByBytes > backgroundLimit) {
+              backgroundLimit = remainingBgByBytes;
+            }
+            bgEntries = _dataStore.backgroundWriteScheduler
+                .pollBackgroundWriteEntries(backgroundLimit);
+
+            // Reclaim unused background budget back to normal writes if queue still has work.
+            final int usedBgBytes = bgEntries.length * bgAvg;
+            final int leftoverBytes =
+                targetBytes - poppedEstimatedBytes - usedBgBytes;
+            final int remainingNormalCount = maxNormalCount - batch.length;
+            if (leftoverBytes > 0 &&
+                remainingNormalCount > 0 &&
+                !_bufferManager.isEmpty &&
+                bgEntries.length < backgroundLimit) {
+              if (singlePendingUid != null) {
+                final int extraCount = min(
+                  remainingNormalCount,
+                  max(1, leftoverBytes ~/ singleTableCost),
+                );
+                final extraNormal = _bufferManager.popBatch(extraCount);
+                if (extraNormal.isNotEmpty) {
+                  batch = [...batch, ...extraNormal];
+                  poppedEstimatedBytes += extraNormal.length * singleTableCost;
+                }
+              } else {
+                final extra = _bufferManager.popBatchByBudget(
+                  maxByteBudget: leftoverBytes,
+                  maxCount: remainingNormalCount,
+                  resolveEntryBytes: resolveCost,
+                );
+                if (extra.entries.isNotEmpty) {
+                  batch = [...batch, ...extra.entries];
+                  poppedEstimatedBytes += extra.estimatedBytes;
+                }
+              }
+            }
           }
         }
 
@@ -974,13 +1169,14 @@ class ParallelJournalManager {
         }
 
         // Proactive headroom before materializing flush Maps/Lists (no await).
-        final headroomCount = batch.length + bgEntries.length;
-        if (headroomCount >= (effectiveWriteBatchSize * 0.25).ceil()) {
-          final avgBytes =
-              _averageRecordSizeBytes > 0 ? _averageRecordSizeBytes : 200;
+        final int bgAvgForHeadroom =
+            _cachedFlushAvgBytes > 0 ? _cachedFlushAvgBytes : fallbackAvg;
+        final int totalBatchEstimatedBytes =
+            poppedEstimatedBytes + bgEntries.length * bgAvgForHeadroom;
+        if (totalBatchEstimatedBytes >= (targetBytes * 0.25).ceil()) {
           // ×2 covers temporary grouping/classify structures on top of batch.
           _dataStore.resourceManager
-              ?.requestHeadroom(headroomCount * avgBytes * 2);
+              ?.requestHeadroom(totalBatchEstimatedBytes * 2);
         }
 
         // Mute trailing SpaceStats KV singleton only: length short-circuit then
@@ -1652,11 +1848,12 @@ class ParallelJournalManager {
           final at =
               '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}.${now.millisecond.toString().padLeft(3, '0')}';
           Logger.debug(
-              'Batch flush completed: items=${batch.length}, tables=${grouped.length}, records=$totalBatchUniqueRecords, avgRecordBytes=$_averageRecordSizeBytes, state=${pressureState.name}, totalPending=$totalPending, remaining=${_bufferManager.queueLength}, cost=${batchSw.elapsedMilliseconds}ms, at: $at');
+              'Batch flush completed: items=${batch.length}, tables=${grouped.length}, records=$totalBatchUniqueRecords, estBytes=$totalBatchEstimatedBytes, avgRecordBytes=$_averageRecordSizeBytes, state=${pressureState.name}, totalPending=$totalPending, remaining=${_bufferManager.queueLength}, cost=${batchSw.elapsedMilliseconds}ms, at: $at');
         }
 
         // Trigger resource check after significant data writes
-        if (batch.length >= (effectiveWriteBatchSize * 0.8)) {
+        if (totalBatchEstimatedBytes >= (targetBytes * 0.8) ||
+            batch.length >= (effectiveWriteBatchSize * 0.8)) {
           _dataStore.resourceManager?.triggerImmediateCheck();
         }
 

@@ -47,6 +47,10 @@ class TableMetaManager {
   /// Used for O(1) [hasAnyVectorIndex] (flush batch sizing); not a full scan.
   final Set<TableUid> _tablesWithVectorIndex = <TableUid>{};
 
+  /// Tables whose hot schema currently has at least one text/sparse (WMBP) index.
+  /// Used for O(1) heavy-index flush batch sizing; not a full scan.
+  final Set<TableUid> _tablesWithWmbpIndex = <TableUid>{};
+
   /// Per-table TreeCache matcher registry derived from hot [TableSchema].
   final Map<TableUid, TableTreeMatcherEntry> _treeMatcherCache =
       <TableUid, TableTreeMatcherEntry>{};
@@ -329,7 +333,7 @@ class TableMetaManager {
     _ensureTableSchemaCache().put(tableUid, schema);
     final indexEntry = _buildIndexListCache(schema);
     _indexListCache[tableUid] = indexEntry;
-    _syncTablesWithVectorIndex(tableUid, indexEntry);
+    _syncHeavyIndexTables(tableUid, indexEntry);
     _treeMatcherCache[tableUid] = buildTableTreeMatcherEntry(
       schema,
       indexes: indexEntry.allIndexes,
@@ -347,11 +351,32 @@ class TableMetaManager {
   /// vector table schema is cached after open.
   bool get hasAnyVectorIndex => _tablesWithVectorIndex.isNotEmpty;
 
+  /// Whether any cached schema currently has a text/sparse (WMBP) index.
+  bool get hasAnyWmbpIndex => _tablesWithWmbpIndex.isNotEmpty;
+
+  /// Whether any cached schema has a heavy index (vector or WMBP).
+  bool get hasAnyHeavyIndex =>
+      _tablesWithVectorIndex.isNotEmpty || _tablesWithWmbpIndex.isNotEmpty;
+
   /// O(1) gate: whether [tableUid] currently has a cached vector index.
   @pragma('vm:prefer-inline')
   bool hasVectorIndexForUid(TableUid tableUid) =>
       _tablesWithVectorIndex.isNotEmpty &&
       _tablesWithVectorIndex.contains(tableUid);
+
+  /// O(1) gate: whether [tableUid] currently has a cached WMBP index.
+  @pragma('vm:prefer-inline')
+  bool hasWmbpIndexForUid(TableUid tableUid) =>
+      _tablesWithWmbpIndex.isNotEmpty &&
+      _tablesWithWmbpIndex.contains(tableUid);
+
+  /// O(1) gate: whether [tableUid] currently has a cached heavy index (vector or WMBP).
+  @pragma('vm:prefer-inline')
+  bool hasHeavyIndexForUid(TableUid tableUid) =>
+      (_tablesWithVectorIndex.isNotEmpty &&
+          _tablesWithVectorIndex.contains(tableUid)) ||
+      (_tablesWithWmbpIndex.isNotEmpty &&
+          _tablesWithWmbpIndex.contains(tableUid));
 
   /// Whether any of [tableUids] has a vector index (O(n) set lookups).
   bool anyOfTablesHasVectorIndex(Iterable<TableUid> tableUids) {
@@ -362,12 +387,53 @@ class TableMetaManager {
     return false;
   }
 
-  void _syncTablesWithVectorIndex(
-      TableUid tableUid, _IndexListCacheEntry entry) {
+  /// Whether any of [tableUids] has a WMBP (text/sparse) index.
+  bool anyOfTablesHasWmbpIndex(Iterable<TableUid> tableUids) {
+    if (_tablesWithWmbpIndex.isEmpty) return false;
+    for (final uid in tableUids) {
+      if (_tablesWithWmbpIndex.contains(uid)) return true;
+    }
+    return false;
+  }
+
+  /// Whether any of [tableUids] has a heavy index (vector or WMBP).
+  bool anyOfTablesHasHeavyIndex(Iterable<TableUid> tableUids) {
+    if (!hasAnyHeavyIndex) return false;
+    for (final uid in tableUids) {
+      if (_tablesWithVectorIndex.contains(uid) ||
+          _tablesWithWmbpIndex.contains(uid)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Schema a-priori bytes/record floor for flush sizing (O(1) cache lookup).
+  ///
+  /// Covers vector dims and WMBP before any flush samples exist so cold-start
+  /// / small-btree-polluted global averages cannot explode heavy batches.
+  int schemaFlushFloorBytesForUid(TableUid tableUid) {
+    if (tableUid.isEmpty) return 0;
+    return _indexListCache[tableUid]?.flushBytesFloor ?? 0;
+  }
+
+  /// Index-only portion of [schemaFlushFloorBytesForUid] (excludes row vector
+  /// field payload) so disk index delta capping does not double-count row bytes.
+  int schemaIndexFlushFloorBytesForUid(TableUid tableUid) {
+    if (tableUid.isEmpty) return 0;
+    return _indexListCache[tableUid]?.indexFlushBytesFloor ?? 0;
+  }
+
+  void _syncHeavyIndexTables(TableUid tableUid, _IndexListCacheEntry entry) {
     if (entry.vectorIndexes.isNotEmpty) {
       _tablesWithVectorIndex.add(tableUid);
     } else {
       _tablesWithVectorIndex.remove(tableUid);
+    }
+    if (entry.wmbpIndexes.isNotEmpty) {
+      _tablesWithWmbpIndex.add(tableUid);
+    } else {
+      _tablesWithWmbpIndex.remove(tableUid);
     }
   }
 
@@ -547,6 +613,7 @@ class TableMetaManager {
     _tableContextCache.remove(tableUid);
     _indexListCache.remove(tableUid);
     _tablesWithVectorIndex.remove(tableUid);
+    _tablesWithWmbpIndex.remove(tableUid);
     _treeMatcherCache.remove(tableUid);
     _tableFieldLayoutCache.remove(tableUid);
     _storageFieldStructCache.remove(tableUid);
@@ -681,6 +748,7 @@ class TableMetaManager {
     _globalTableUids.remove(uid);
     _tableContextCache.remove(uid);
     _tablesWithVectorIndex.remove(uid);
+    _tablesWithWmbpIndex.remove(uid);
   }
 
   /// Clear all in-memory caches and reset state.
@@ -696,6 +764,7 @@ class TableMetaManager {
     _tableContextCache.clear();
     _indexListCache.clear();
     _tablesWithVectorIndex.clear();
+    _tablesWithWmbpIndex.clear();
     _treeMatcherCache.clear();
     _tableFieldLayoutCache.clear();
     _storageFieldStructCache.clear();
@@ -731,6 +800,7 @@ class TableMetaManager {
     _nonGlobalDirCounts.clear();
     _indexListCache.clear();
     _tablesWithVectorIndex.clear();
+    _tablesWithWmbpIndex.clear();
     _treeMatcherCache.clear();
     _tableFieldLayoutCache.clear();
     _storageFieldStructCache.clear();
@@ -754,6 +824,7 @@ class TableMetaManager {
     _nonGlobalDirCounts.clear();
     _indexListCache.clear();
     _tablesWithVectorIndex.clear();
+    _tablesWithWmbpIndex.clear();
     _treeMatcherCache.clear();
     _tableFieldLayoutCache.clear();
     _storageFieldStructCache.clear();
@@ -1199,7 +1270,7 @@ class TableMetaManager {
       if (existing != null) return existing;
       final entry = _buildIndexListCache(schema);
       _indexListCache[cacheKey] = entry;
-      _syncTablesWithVectorIndex(cacheKey, entry);
+      _syncHeavyIndexTables(cacheKey, entry);
       return entry;
     }
     return _buildIndexListCache(schema);
@@ -2181,6 +2252,12 @@ class _IndexListCacheEntry {
   final Map<String, IndexSchema> byAlias;
   final Map<String, IndexSchema> uniqueBySingleField;
 
+  /// A-priori bytes/record floor for PJM flush sizing (vector dims + WMBP).
+  final int flushBytesFloor;
+
+  /// Index-only portion of [flushBytesFloor] (vector index working set + WMBP).
+  final int indexFlushBytesFloor;
+
   const _IndexListCacheEntry({
     required this.allIndexes,
     required this.uniqueIndexes,
@@ -2190,23 +2267,62 @@ class _IndexListCacheEntry {
     required this.byUid,
     required this.byAlias,
     required this.uniqueBySingleField,
+    this.flushBytesFloor = 0,
+    this.indexFlushBytesFloor = 0,
   });
 }
 
+/// Extra per-dimension working-set bytes for one dense vector index during flush.
+///
+/// Combined with the base float32 field payload (`dims * 4`), each indexed vector
+/// budgets `dims * 8 + 512` bytes before headroom scaling (×2 -> ~4x float32 peak).
+const int _vectorIndexWorkingSetBytesPerDim = 4;
+
+/// Fixed per-vector graph/node overhead floor for one dense vector index.
+const int _vectorIndexFixedFloorBytes = 512;
+
+/// Conservative per-row floor for one text/sparse (WMBP) index before samples.
+const int _wmbpFlushBytesFloorPerIndex = 3072;
+
 /// Build index cache entry from a [TableSchema].
 _IndexListCacheEntry _buildIndexListCache(TableSchema schema) {
+  // Compute vector field payload floor upfront (covers unindexed vector fields too).
+  var vectorFieldFloor = 0;
+  Map<String, int>? vectorDimsByField;
+  for (final field in schema.fields) {
+    final dims = field.vectorConfig?.dimensions ?? 0;
+    if (dims > 0) {
+      vectorFieldFloor += dims * 4;
+      (vectorDimsByField ??= <String, int>{})[field.name] = dims;
+    }
+  }
+
   final all = schema.getAllIndexes();
   if (all.isEmpty) {
     const emptyList = <IndexSchema>[];
-    return const _IndexListCacheEntry(
+    if (vectorFieldFloor == 0) {
+      return const _IndexListCacheEntry(
+        allIndexes: emptyList,
+        uniqueIndexes: emptyList,
+        vectorIndexes: emptyList,
+        btreeIndexes: emptyList,
+        wmbpIndexes: emptyList,
+        byUid: {},
+        byAlias: {},
+        uniqueBySingleField: {},
+        flushBytesFloor: 0,
+      );
+    }
+    return _IndexListCacheEntry(
       allIndexes: emptyList,
       uniqueIndexes: emptyList,
       vectorIndexes: emptyList,
       btreeIndexes: emptyList,
       wmbpIndexes: emptyList,
-      byUid: {},
-      byAlias: {},
-      uniqueBySingleField: {},
+      byUid: const {},
+      byAlias: const {},
+      uniqueBySingleField: const {},
+      flushBytesFloor: vectorFieldFloor,
     );
   }
 
@@ -2242,6 +2358,23 @@ _IndexListCacheEntry _buildIndexListCache(TableSchema schema) {
     }
   }
 
+  // Schema floor: dims known before any flush sample (O(fields+indexes) once).
+  var indexFloor = 0;
+  if (vectorDimsByField != null && vector.isNotEmpty) {
+    for (final idx in vector) {
+      for (final fieldName in idx.fields) {
+        final dims = vectorDimsByField[fieldName] ?? 0;
+        if (dims <= 0) continue;
+        indexFloor += dims * _vectorIndexWorkingSetBytesPerDim +
+            _vectorIndexFixedFloorBytes;
+      }
+    }
+  }
+  if (wmbp.isNotEmpty) {
+    indexFloor += wmbp.length * _wmbpFlushBytesFloorPerIndex;
+  }
+  final flushFloor = vectorFieldFloor + indexFloor;
+
   return _IndexListCacheEntry(
     allIndexes: List<IndexSchema>.unmodifiable(all),
     uniqueIndexes: List<IndexSchema>.unmodifiable(unique),
@@ -2252,5 +2385,7 @@ _IndexListCacheEntry _buildIndexListCache(TableSchema schema) {
     byAlias: Map<String, IndexSchema>.unmodifiable(byAlias),
     uniqueBySingleField:
         Map<String, IndexSchema>.unmodifiable(uniqueBySingleField),
+    flushBytesFloor: flushFloor,
+    indexFlushBytesFloor: indexFloor,
   );
 }

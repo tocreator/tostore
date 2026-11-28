@@ -650,10 +650,50 @@ class TableDataManager {
   /// memory-mode [ensureCapacityLogicalAvgFromMemoryCache] on eviction poll).
   /// Index addon may still be 0 until index flush samples land.
   int? getCapacityLogicalAvgBytesSync(TableContext table) {
-    final recordAvg = _capacityLogicalAvgBytes[table.tableUid];
+    return getCapacityLogicalAvgBytesForUid(table.tableUid);
+  }
+
+  /// Same as [getCapacityLogicalAvgBytesSync] keyed by [tableUid] (O(1)).
+  ///
+  /// Used by PJM pending-aware flush sizing without resolving [TableContext].
+  int? getCapacityLogicalAvgBytesForUid(String tableUid) {
+    if (tableUid.isEmpty) return null;
+    final recordAvg = _capacityLogicalAvgBytes[tableUid];
     if (recordAvg == null || recordAvg <= 0) return null;
-    final indexAvg = _capacityIndexBytesPerRecordSum(table.tableUid);
+    final indexAvg = _capacityIndexBytesPerRecordSum(tableUid);
     return recordAvg + indexAvg;
+  }
+
+  /// Best-effort in-memory bytes/record for one pending table during flush sizing.
+  ///
+  /// Uses logical record-payload average (no disk page-hole inflation) plus
+  /// index contribution, floored by schema a-priori bytes (vector dims / WMBP).
+  /// Caps raw disk index delta (`sizeDelta/entryDelta`) for heavy-index tables
+  /// so sparse page pre-allocation in dispersed vector/WMBP files cannot
+  /// over-inflate in-memory flush estimates by 5x–15x.
+  int estimateFlushBytesPerRecordForUid(TableUid tableUid) {
+    final schemaMgr = _dataStore.tableMetaManager;
+    final floor = schemaMgr?.schemaFlushFloorBytesForUid(tableUid) ?? 0;
+    final uid = tableUid.value;
+    if (uid.isEmpty) return floor;
+    final recordAvg = _capacityLogicalAvgBytes[uid];
+    if (recordAvg == null || recordAvg <= 0) return floor;
+    var indexAvg = _capacityIndexBytesPerRecordSum(uid);
+    final indexFloor =
+        schemaMgr?.schemaIndexFlushFloorBytesForUid(tableUid) ?? 0;
+    if (indexFloor > 0 && indexAvg > 0) {
+      // Sparse vector/WMBP page splits can report 20KB–50KB/entry on disk even
+      // when in-memory per-row index working set is bounded by dims/tokens.
+      // Cap at max(indexFloor, recordAvg) so neither 128-dim vectors inflate
+      // nor long-doc WMBP tables get under-estimated.
+      final maxIndexContribution =
+          indexFloor > recordAvg ? indexFloor : recordAvg;
+      if (indexAvg > maxIndexContribution) {
+        indexAvg = maxIndexContribution;
+      }
+    }
+    final combined = recordAvg + indexAvg;
+    return combined > floor ? combined : floor;
   }
 
   int _capacityIndexBytesPerRecordSum(String tableUid) {
@@ -1239,10 +1279,15 @@ class TableDataManager {
   }
 
   /// Feed ParallelJournalManager with table-row avg + index-bytes-per-record.
+  ///
+  /// Prefers last-flush index-entry average (recent shape) over space-wide
+  /// `totalIndexBytes/totalRecords`, which is diluted by tiny B-trees and
+  /// would keep flush batches oversized for vector/WMBP turns.
   void _refreshFlushRecordSizeSample() {
     final tableAvg = averageTableRecordSizeBytes;
     if (tableAvg == null || tableAvg <= 0) return;
-    final indexPer = estimateIndexBytesPerRecord ?? 0;
+    final indexPer =
+        averageIndexEntrySizeBytes ?? estimateIndexBytesPerRecord ?? 0;
     _dataStore.parallelJournalManager
         .recordFlushRecordSizeSample(tableAvg + indexPer);
   }
