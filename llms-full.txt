@@ -22,20 +22,20 @@ status: complete
 
 ## Introduction & Core Capabilities
 
-ToStore is a modern data engine for the AGI era, covering local, edge, and cloud scenarios with a unified architecture. Packaged as a pure Dart library (no native C/C++ binary bundling or platform-channel setup required), it runs with one consistent API across Android, iOS, macOS, Windows, Linux, Web, and Dart servers.
+ToStore is a next-generation data engine for the AGI era, covering local, edge, and cloud scenarios with a unified architecture. ToStore's Dart implementation is written in pure Dart with no native binary bundling or platform-channel setup required—zero-config with one consistent API across Android, iOS, macOS, Windows, Linux, HarmonyOS, Dart servers, and Web (supporting both JavaScript and WebAssembly / Wasm targets, with persistent browser storage backed by IndexedDB).
 
-It unifies relational structured data, key-value, dense vectors, neural sparse vectors, and unstructured text, with built-in full-text search (lexical / BM25 retrieval), dense vector search (ANN), neural sparse retrieval, and multimodal hybrid retrieval (multi-way recall fusion). Under the hood, core read/write and retrieval performance are decoupled from total data scale—it does not require keeping the full dataset in RAM, so even an ordinary edge single machine can sustain ultra-large datasets with capacity bounded by available disk storage.
+It unifies relational structured data, key-value, dense vectors, neural sparse vectors, and unstructured text, with built-in BM25 full-text search, dense vector search (approximate nearest-neighbor similarity search), neural sparse retrieval, and multimodal hybrid search / hybrid retrieval (multi-way recall fusion with `weightedScore` and Reciprocal Rank Fusion, RRF)—eliminating the need for a separate vector database or full-text search engine. Under the hood, core read/write and retrieval performance are decoupled from total data scale—it does not require keeping the full dataset in RAM, so even an ordinary edge single machine can sustain ultra-large datasets with capacity bounded by available disk storage.
 
-Runtime dynamic modeling and non-blocking execution paths keep architecture evolution always online: declarative schema changes, key rotation, and massive data refactoring complete seamlessly without downtime. It supports runtime table creation, dynamic memory evolution, automated O&M, autonomous evolution, and continuous iteration without interrupting service. Enterprise-grade capabilities include ACID transactions, complex relational queries (JOINs, cascading foreign keys), table-level TTL, capacity eviction (FIFO / LRU), aggregations, atomic expressions, encryption, multi-space isolation with global sharing, crash self-healing, and a standardized status-code protocol—serving high-concurrency workloads, sandbox simulation, and multi-tenant scenarios while naturally fitting agents' needs for memory metabolism, subject cognitive isolation, deterministic feedback, and self-correction.
+Runtime dynamic modeling and non-blocking execution paths keep architecture evolution always online: declarative schema changes, key rotation, and massive data refactoring complete seamlessly without downtime. It supports runtime table creation, dynamic agent memory evolution, automated O&M, autonomous evolution, and continuous iteration without interrupting service. Enterprise-grade database capabilities include ACID transactions, complex relational queries (JOINs, cascading foreign keys), table-level TTL, capacity eviction (FIFO / LRU), aggregations, atomic expressions, encryption at rest, multi-space isolation with global sharing, crash self-healing, and a standardized status-code protocol—serving high-concurrency workloads, sandbox simulation, and multi-tenant scenarios while naturally fitting agents' needs for memory metabolism, subject cognitive isolation, deterministic feedback, and self-correction.
 
-As immersive open worlds, mixed reality, and always-on companion agents move into production, computing extends to the device edge: terminals become intelligent nodes for local generation, environmental awareness, real-time decisions, and data collaboration, requiring low latency, high availability, offline-first operation, and online evolution at once. ToStore was built for this—with a built-in Self-Routing distributed node architecture and multiple distributed primary-key algorithms, nodes are highly autonomous and elastically horizontally scalable. Use it as a local standalone engine out of the box, or evolve into a cloud multi-node cluster with edge–cloud collaboration—providing a unified data foundation for multimodal interaction, short- and long-term memory, RAG (Retrieval-Augmented Generation), local knowledge bases, spatial modeling, and edge autonomous collaboration.
+As immersive open worlds, mixed reality, and always-on companion agents move into production, computing extends to the device edge: terminals become intelligent nodes for local generation, environmental awareness, real-time decisions, and data collaboration, requiring low latency, high availability, offline-first operation, and online evolution at once. ToStore was built for this—with a built-in Self-Routing distributed node architecture and multiple distributed primary-key algorithms, nodes are highly autonomous and elastically horizontally scalable. Use it as a local-first embedded database out of the box, or evolve into a cloud multi-node cluster with edge–cloud collaboration—providing a unified data foundation for LLM applications, multimodal interaction, short- and long-term agent memory, RAG (Retrieval-Augmented Generation), local knowledge base search, spatial modeling, and on-device AI collaboration.
 
 ## Complete Key Features
 
 - **Runtime Evolution & Intelligent O&M**
   - Declarative schema changes with automatic refactoring and zero manual migration scripts or versioning
   - Online, non-blocking, business-transparent key rotation, schema migration, and massive data refactoring
-  - Runtime table creation and dynamic memory evolution without service interruption
+  - Runtime table creation and dynamic agent memory evolution without service interruption
   - Built-in standardized `ResultStatus` protocol for automated O&M, deterministic feedback, and Agent self-correction
   - Supports autonomous evolution and continuous iteration
 
@@ -43,17 +43,18 @@ As immersive open worlds, mixed reality, and always-on companion agents move int
   - Self-Routing distributed node architecture decoupling physical addressing from data scale
   - Multiple built-in distributed primary-key algorithms (sequential, timestamp-based, date-prefixed, short-code, custom)
   - Highly autonomous nodes collaborating to form flexible topologies; elastic horizontal scaling
-  - Seamless path from standalone local embedded engine to cloud multi-node clusters and edge–cloud collaboration
+  - Seamless path from standalone local-first embedded database to cloud multi-node clusters and edge–cloud collaboration
 
-- **Unified Cross-Platform Multi-Model Data Engine**
-  - One unified API across mobile (Android, iOS), desktop (macOS, Windows, Linux), Web, and server environments
-  - Unified storage for relational tables, key-value (`db.kv` / `setValue`), dense vectors, neural sparse vectors, unstructured text/JSON, and ephemeral in-memory state (`ToStore.memory()`)
+- **Unified Cross-Platform Data Engine**
+  - One unified zero-config API across mobile (Android, iOS, HarmonyOS), desktop (macOS, Windows, Linux), Dart servers, and Web (JavaScript & WebAssembly / Wasm via IndexedDB)
+  - Pure Dart SDK with no native binary dependencies or platform-channel setup
+  - Unified multi-model storage for relational tables, key-value (`db.kv` / `setValue`), dense vectors, neural sparse vectors, unstructured text/JSON, and ephemeral in-memory state (`ToStore.memory()`)
   - Complete data pipeline from local offline-first storage to edge–cloud collaboration
 
-- **Structured Queries, Reactive Streams & Hybrid Retrieval**
+- **Structured Queries, Reactive Streams & Hybrid Search**
   - Complex predicates (`QueryCondition`), JOINs, cascading foreign keys, grouping & aggregations, atomic field expressions, efficient cursor/offset pagination
-  - Full-text search (lexical / BM25 via `matchText`), dense vector ANN (`matchVector`), and neural sparse retrieval (`matchSparse`) on one query chain
-  - Multi-way recall fusion ranking with per-channel scores and diagnostics on query results
+  - BM25 full-text search (`matchText`), dense vector search / similarity search (`matchVector`), and neural sparse retrieval (`matchSparse`) on one query chain
+  - Multi-way recall fusion ranking (`weightedScore` / Reciprocal Rank Fusion, RRF) with per-channel scores and diagnostics on query results
   - Reactive live queries (`watch`), streaming queries (`streamQuery`), synchronous memory probe (`peek`), and manual query result caching
   - Table-level TTL and capacity eviction policies (FIFO / LRU) for automated data/memory lifecycle governance
 
@@ -64,21 +65,21 @@ As immersive open worlds, mixed reality, and always-on companion agents move int
   - Cooperative time-slicing keeps UI animations smooth even under heavy load
 
 - **Offline-First, Security & Durability**
-  - On-device offline-first execution reducing cloud dependence and data exposure
+  - Local-first, on-device offline-first execution reducing cloud dependence and data exposure
   - Multi-space isolation (`switchSpace`) with optional global shared tables/KV for multi-user, multi-tenant, and multi-agent cognitive isolation
-  - Built-in ChaCha20-Poly1305 and AES-256-GCM encryption with online key rotation
+  - Built-in ChaCha20-Poly1305 and AES-256-GCM encryption at rest with online key rotation
   - ACID transactions, online backup & restore, and crash self-healing recovery validated across complex disaster recovery scenarios
 
 ## Workload & Scenario Coverage
 
 | Workload / Scenario | ToStore Capabilities |
 | :--- | :--- |
-| Local / on-device RAG, knowledge bases & semantic search | Single-chain hybrid retrieval combining relational predicates, BM25 full-text (`matchText`), dense vector ANN (`matchVector`), neural sparse (`matchSparse`), and multi-way recall fusion |
-| AI Agents, always-on companions & memory systems | Short- and long-term memory, runtime table creation, table-level TTL, FIFO/LRU capacity eviction, multi-space cognitive isolation + global sharing, deterministic `ResultStatus` for self-correction |
-| Immersive open worlds, mixed reality & spatial modeling | Offline-first low-latency local storage, ~35 ms cold start, time-sliced non-blocking execution for smooth UI, local generation & real-time decision data collaboration |
+| LLM RAG, local knowledge base & semantic search | Single-chain hybrid search combining relational predicates, BM25 full-text search (`matchText`), dense vector search / similarity search (`matchVector`), neural sparse (`matchSparse`), and multi-way recall fusion (`weightedScore` / RRF) without a separate vector database |
+| AI Agents, always-on companions & agent memory | Short- and long-term agent memory, runtime table creation, table-level TTL, FIFO/LRU capacity eviction, multi-space cognitive isolation + global sharing, deterministic `ResultStatus` for self-correction |
+| On-device AI, immersive open worlds & spatial modeling | Local-first / offline-first low-latency embedded database, ~35 ms cold start, time-sliced non-blocking execution for smooth UI, local generation & real-time decision data collaboration |
 | High-concurrency apps, multi-tenant SaaS & sandbox simulation | ACID transactions, JOINs, cascading foreign keys, aggregations, atomic expressions, multi-space isolation, scale-decoupled disk-bounded storage |
 | Evolving systems & autonomous O&M | Zero-downtime declarative schema evolution, online key rotation, massive data refactoring, crash self-healing, online backup & restore |
-| Cross-platform Dart/Flutter & edge-to-cloud architectures | One API across mobile, desktop, web, and server; Self-Routing distributed architecture and distributed primary keys scaling from standalone node to cluster |
+| Cross-platform Dart/Flutter, Web/Wasm & edge-to-cloud | Pure Dart SDK with no native binary bundling; one API across mobile, desktop, server, and Web (JS & WebAssembly / Wasm on IndexedDB); Self-Routing distributed architecture scaling from standalone node to cluster |
 
 ## Storage modes (choose one primary model)
 
@@ -458,7 +459,7 @@ IndexSchema({
   required List<String> fields,
   bool unique = false,
   IndexType type = IndexType.btree, // btree | vector | text | sparse
-  // vector indexes also use VectorIndexConfig (see Vector/Hybrid module)
+  // vector indexes require VectorIndexConfig; text indexes accept optional TextIndexConfig
 });
 ```
 
@@ -1173,7 +1174,7 @@ source_apis:
   - TextQuery
   - TextTerm
   - TextMatchOperator
-  - TextSearchMode
+  - TextIndexConfig
   - VectorFieldConfig
   - VectorIndexConfig
   - ReadConsistency
@@ -1186,7 +1187,7 @@ status: complete
 
 ## Purpose
 
-Store dense embeddings, neural sparse vectors, and text; build `IndexType.vector` / `text` / `sparse` indexes; run lexical text, dense ANN, and neural sparse retrieval; fuse channels (and structured predicates) on one query chain.
+Store dense embeddings, neural sparse vectors, and text; build `IndexType.vector` / `text` / `sparse` indexes; run BM25 full-text search, dense vector search (approximate nearest-neighbor similarity search), and neural sparse retrieval; fuse channels (`weightedScore` / Reciprocal Rank Fusion, RRF) and structured predicates on one query chain for hybrid search, LLM RAG, agent memory, and local knowledge base workflows.
 
 ## Schema
 
@@ -1222,8 +1223,18 @@ IndexSchema(
 ```dart
 FieldSchema(name: 'content', type: DataType.text, nullable: false)
 
-IndexSchema(fields: ['content'], type: IndexType.text)
+IndexSchema(
+  fields: ['content'],
+  type: IndexType.text,
+  // Optional; omit for default multilingual text indexing.
+  textConfig: const TextIndexConfig(
+    emitCjkUnigrams: false, // set true only when single-character CJK substring matching is needed
+    foldDiacritics: false,  // set true to fold Latin accents (e.g. café -> cafe)
+  ),
+)
 ```
+
+Updating `textConfig` takes effect on subsequent writes and queries without rebuilding existing index data.
 
 ### Neural sparse field + index
 
@@ -1389,7 +1400,7 @@ Larger depth typically raises both recall and latency. Prefer the anchors above;
 
 ## Text and neural sparse retrieval
 
-Text and sparse channels share one Top-K ranking path. `TextMatchOperator.or` keeps documents that match any query term. `TextMatchOperator.and` keeps documents that match every positive-weight term, then ranks by relevance. If a required term is missing from the index, the text channel is empty. Phrase matching is not supported. Sparse retrieval stays disjunctive (OR).
+Text and sparse channels share one Top-K ranking path. `TextMatchOperator.or` keeps documents that match any query term. `TextMatchOperator.and` keeps documents that match every positive-weight term, then ranks by relevance. If a required term is missing from the index, the text channel is empty. Sparse retrieval stays disjunctive (OR).
 
 | Channel | Chain | Index | Field type | Query value |
 | :--- | :--- | :--- | :--- | :--- |
@@ -1416,10 +1427,16 @@ QueryBuilder orMatchSparse(...); // same params, OR branch
 ```
 
 ```dart
-// Lexical text only
+// Lexical text only (free-text)
 await db.query('documents')
   .select(['id'])
   .matchText('content', TextQuery.text('distributed kernel storage'))
+  .limit(5);
+
+// Exact term & compound matching
+await db.query('documents')
+  .select(['id'])
+  .matchText('content', TextQuery.terms(['ToStore-v3.6.5', 'C++']))
   .limit(5);
 
 // Neural sparse only
@@ -1440,7 +1457,7 @@ final results = await db.query('documents')
   .limit(10);
 ```
 
-`TextQuery.text(String)` — raw query text; the engine tokenizes it. `TextQuery.terms(List<String>)` — caller-supplied terms, each weight 1; repeated strings add weight. `TextQuery.termsWeighted(List<TextTerm>)` — caller-supplied terms with explicit `weight` on each `TextTerm`; weights of the same term are summed; non-positive weights are dropped. Pre-tokenized Latin terms are trimmed and lowercased to match the indexed form, so `Kernel` matches `kernel` and equivalent variants sum their weights. `matchText` / `matchSparse` / `matchVector` on the same chain is multi-way fusion (default `weightedScore`). Opt into rank-only fusion with `.fusionMethod(RetrievalFusionMethod.rrf)`. A structured `where*` on that chain is a filter over the recalled records. Text and sparse writes are immediately searchable before flush; dense vector visibility follows `ReadConsistency` (see above). `limit` is topK. Scores are in `retrieval.entries`, aligned with `data` (see scoring tables above).
+Built-in multilingual full-text indexing covers whitespace-delimited scripts, CJK/Kana/Hangul, and spaceless Southeast Asian scripts—no external tokenizers or dictionaries required. Use `TextQuery.text(String)` for **free-text search** (e.g. user search boxes): the engine auto-tokenizes the query and matches across tokens via `operator` (`or` default / `and`), handling case/fullwidth normalization and common technical or business expressions (`C++`, `C#`, `.NET`, `ToStore-v3.6.5`, `alice@example.com`, `AT&T`, `100%`, `$100`, `1920*1080`, `37°C`). Use `TextQuery.terms(List<String>)` (weight 1 each) or `TextQuery.termsWeighted(List<TextTerm>)` (explicit `weight` per `TextTerm`; non-positive weights dropped; duplicate normalized entries summed) for **exact unit & weighted matching**: each entry is treated as an indivisible match unit (all parts of that entry must match together; ideal for exact keywords, symbols, versions, and identifiers like `C++`, `.NET`, `ToStore-v3.6.5`, `alice@example.com`), and multiple entries combine via `operator` (`or` / `and`). `matchText` / `matchSparse` / `matchVector` on the same chain is multi-way fusion (default `weightedScore`). Opt into rank-only fusion with `.fusionMethod(RetrievalFusionMethod.rrf)`. A structured `where*` on that chain is a filter over the recalled records. Text and sparse writes are immediately searchable before flush; dense vector visibility follows `ReadConsistency` (see above). `limit` is topK. Scores are in `retrieval.entries`, aligned with `data` (see scoring tables above).
 
 ---
 
@@ -2258,7 +2275,7 @@ Agents MAY import these via `package:tostore/tostore.dart`:
 | `schema_update_result.dart` | `SchemaUpdateResult` |
 | `space_info.dart` | `SpaceInfo` |
 | `table_info.dart` | `TableInfo` |
-| `table_schema.dart` | `TableSchema`, `FieldSchema`, `IndexSchema`, `TableTtlConfig`, `CapacityConfig`, `CapacityEvictionPolicy`, `TableCapacityConfig`, `KvCapacityConfig`, `DataType`, `IndexType`, `DefaultValueType`, `PrimaryKeyType`, `SequentialIdConfig`, `PrimaryKeyConfig`, `VectorData`, `VectorFieldConfig`, `VectorIndexType`, `VectorDistanceMetric`, `VectorIndexConfig`, `ForeignKeyCascadeAction`, `ForeignKeySchema`, … |
+| `table_schema.dart` | `TableSchema`, `FieldSchema`, `IndexSchema`, `TableTtlConfig`, `CapacityConfig`, `CapacityEvictionPolicy`, `TableCapacityConfig`, `KvCapacityConfig`, `DataType`, `IndexType`, `DefaultValueType`, `PrimaryKeyType`, `SequentialIdConfig`, `PrimaryKeyConfig`, `VectorData`, `VectorFieldConfig`, `VectorIndexType`, `VectorDistanceMetric`, `VectorIndexConfig`, `TextIndexConfig`, `ForeignKeyCascadeAction`, `ForeignKeySchema`, … |
 | `text_query.dart` | `TextQuery`, `TextTerm`, `TextMatchOperator` |
 | `sparse_vector_data.dart` | `SparseVectorData` |
 | `transaction_result.dart` | `TransactionResult`, `TransactionStatus`, `TransactionErrorType`, `TransactionError` |

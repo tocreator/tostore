@@ -116,6 +116,7 @@ class SchemaBuilder with FutureBuilderMixin<SchemaUpdateResult> {
     bool? unique,
     IndexType type = IndexType.btree,
     VectorIndexConfig? vectorConfig,
+    TextIndexConfig? textConfig,
   }) {
     if (fields.isEmpty) {
       throw DbException([
@@ -180,6 +181,7 @@ class SchemaBuilder with FutureBuilderMixin<SchemaUpdateResult> {
         unique: unique ?? false,
         type: type,
         vectorConfig: vectorConfig,
+        textConfig: textConfig,
       ),
     ));
     return this;

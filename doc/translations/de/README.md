@@ -38,11 +38,11 @@
 
 ## <a id="why-tostore"></a>Warum ToStore wählen?
 
-ToStore ist eine moderne Daten-Engine für die AGI-Ära und deckt mit einer einheitlichen Architektur lokale, Edge- und Cloud-Szenarien ab. Sie vereint relationale strukturierte Daten, Key-Value, dichte Vektoren, neuronale Sparse-Vektoren und unstrukturierten Text; mit integrierter Volltextsuche (lexikalischer Abruf), Vektorsuche, neuronalem Sparse-Abruf und multimodaler Hybrid-Suche — Fusion von semantischer Assoziation und präzisem Faktenabruf. Operations- und Abrufleistung sind logisch vom Datenumfang entkoppelt — selbst ein gewöhnlicher Edge-Einzelknoten trägt ultragroße Datenmengen, die Kapazität wird durch den Festplattenspeicher bestimmt.
+ToStore ist eine Daten-Engine der nächsten Generation für die AGI-Ära und deckt mit einer einheitlichen Architektur lokale, Edge- und Cloud-Szenarien ab. Sie vereint relationale strukturierte Daten, Key-Value, dichte Vektoren, neuronale Sparse-Vektoren und unstrukturierten Text; mit integrierter BM25-Volltextsuche, Vektorsuche, neuronalem Sparse-Abruf und multimodaler Hybridsuche — Fusion von semantischer Assoziation und präzisem Faktenabruf. Operations- und Abrufleistung sind logisch vom Datenumfang entkoppelt — selbst ein gewöhnlicher Edge-Einzelknoten trägt ultragroße Datenmengen, die Kapazität wird durch den Festplattenspeicher bestimmt.
 
-Runtime-Modellierung und nicht-blockierende Ausführungspfade halten die Architekturentwicklung stets online: deklarative Schemaänderungen, Schlüsselrotation und massives Daten-Refactoring erfolgen ohne Ausfallzeit. Unterstützt agentengesteuerte autonome Modellierung und dynamische Speicherevolution sowie automatisiertes O&M, autonome Evolution und kontinuierliche Iteration — ohne Dienstunterbrechung. Enterprise-Fähigkeiten umfassen ACID-Transaktionen, komplexe relationale Abfragen (JOINs, kaskadierende Fremdschlüssel), TTL auf Tabellenebene, Kapazitäts-Eviction (FIFO / LRU), Aggregationen, atomare Ausdrücke, Verschlüsselung, Multi-Space-Isolierung mit globalem Sharing, Selbstheilung und ein standardisiertes Statuscode-Protokoll — für hochparallele Workloads, Sandbox-Simulation und Multi-Tenant-Szenarien, und natürlich passend zu Agenten-Anforderungen an Gedächtnismetabolismus, kognitive Subjektisolation und kollektives Wissens-Sharing, deterministisches Feedback und Selbstkorrektur.
+Runtime-Modellierung und nicht-blockierende Ausführungspfade halten die Architekturentwicklung stets online: deklarative Schemaänderungen, Schlüsselrotation und massives Daten-Refactoring erfolgen ohne Ausfallzeit. Unterstützt autonome Modellierung und dynamische Agent-Memory-Evolution sowie automatisiertes O&M, autonome Evolution und kontinuierliche Iteration — ohne Dienstunterbrechung. Enterprise-Datenbankfähigkeiten umfassen ACID-Transaktionen, komplexe relationale Abfragen (JOINs, kaskadierende Fremdschlüssel), TTL auf Tabellenebene, Kapazitäts-Eviction (FIFO / LRU), Aggregationen, atomare Ausdrücke, Verschlüsselung, Multi-Space-Isolierung mit globalem Sharing, Selbstheilung und ein standardisiertes Statuscode-Protokoll — für hochparallele Workloads, Sandbox-Simulation und Multi-Tenant-Szenarien, und natürlich passend zu Agenten-Anforderungen an Gedächtnismetabolismus, kognitive Subjektisolation und kollektives Wissens-Sharing, deterministisches Feedback und Selbstkorrektur.
 
-Mit dem Einzug immersiver Open Worlds, Mixed Reality und immer verfügbarer Companion-Agenten reicht die Rechenleistung bis zum Endgerät: Terminals werden intelligente Knoten für lokale Generierung, Umgebungswahrnehmung, Echtzeitentscheidungen und Datenkollaboration. Traditionelle Datenbanken erfüllen selten zugleich niedrige Latenz, hohe Verfügbarkeit, Offline-First und Online-Evolution. ToStore entstand dafür — mit Self-Routing-Knotenarchitektur und mehreren verteilten Primärschlüsselalgorithmen sind Knoten hochautonom und elastisch horizontal skalierbar. Sofort als lokaler Standalone-Engine nutzbar oder weiterentwickelbar zu Cloud-Mehrknoten-Clustern mit Edge–Cloud-Kollaboration — Datenbasis für multimodale Interaktion, Kurz- und Langzeitgedächtnis, RAG, lokale Wissensbasen, räumliche Modellierung und autonome Edge-Zusammenarbeit.
+Mit dem Einzug immersiver Open Worlds, Mixed Reality und immer verfügbarer Companion-Agenten reicht die Rechenleistung bis zum Endgerät: Terminals werden intelligente Knoten für lokale Generierung, Umgebungswahrnehmung, Echtzeitentscheidungen und Datenkollaboration. Konventionelle Einzelzweck-Architekturen erfüllen selten zugleich niedrige Latenz, hohe Verfügbarkeit, Offline-First und Online-Evolution. ToStore entstand dafür — mit Self-Routing-Knotenarchitektur und mehreren verteilten Primärschlüsselalgorithmen sind Knoten hochautonom und elastisch horizontal skalierbar. Sofort als lokale, Local-First eingebettete Datenbank nutzbar oder weiterentwickelbar zu Cloud-Mehrknoten-Clustern mit Edge–Cloud-Kollaboration — Datenbasis für LLM-Anwendungen, multimodale Interaktion, Kurz- und Langzeit-Agentengedächtnis, RAG, lokale Wissensbasen, räumliche Modellierung und autonome On-Device-KI-Zusammenarbeit.
 
 ## <a id="key-features"></a>Hauptmerkmale
 
@@ -58,14 +58,14 @@ Mit dem Einzug immersiver Open Worlds, Mixed Reality und immer verfügbarer Comp
   - Elastische horizontale Skalierung; dynamische Erweiterung und Lastverteilung nach Auslastung
 
 - 🌐 **Einheitliche plattformübergreifende Daten-Engine**
-  - Einheitliche API für Mobil-, Desktop-, Web- und Serverumgebungen
-  - Abdeckung relationaler Daten, dichter / neuronaler Sparse-Vektoren und Textabruf
-  - Vollständige Datenpipeline vom lokalen Speicher bis zur Edge-Cloud-Zusammenarbeit
+  - Einheitliche API für Mobil-, Desktop-, Server- und Web-Umgebungen (Wasm / IndexedDB)
+  - Multi-Model-Speicher: relationale Tabellen, KV, dichte / Sparse-Vektoren und Text
+  - Reines Dart-SDK ohne native Binärdateien — von lokalem Edge bis in die Cloud
 
-- 🔍 **Strukturierte Abfragen und Hybridabruf**
-  - Komplexe Prädikate, JOINs, Aggregationen, TTL auf Tabellenebene und Kapazitätsbereinigung (FIFO / LRU)
-  - Volltextsuche (lexikalisch), dichte Vektoren und neuronaler Sparse-Abruf in derselben Abfragekette
-  - Mehrwegiges Recall-Fusion-Ranking; Scores und Kanaldiagnosen im Ergebnis
+- 🔍 **Strukturierte Abfragen und Hybridsuche**
+  - Komplexe Prädikate, JOINs, Aggregationen, TTL auf Tabellenebene und FIFO / LRU-Eviction
+  - BM25-Volltextsuche, Vektorsuche und neuronaler Sparse-Abruf in einer Abfragekette
+  - Mehrwegiges Recall-Fusion-Ranking (gewichtet / RRF) mit Scores und Kanaldiagnosen
 
 - ⚡ **Parallele Ausführung und Ressourcenplanung**
   - Kaltstart konstant ~35 ms, unabhängig vom Datenumfang
@@ -75,7 +75,7 @@ Mit dem Einzug immersiver Open Worlds, Mixed Reality und immer verfügbarer Comp
 - 🔐 **Offline-First & Privatsphäre**
   - Daten gerätegebunden und offline nutzbar halten — weniger Cloud-Abhängigkeit und geringere Expositionsfläche
   - Multi-Space-Isolierung mit optionaler globaler Freigabe — bereit für Multi-User / Multi-Tenant
-  - Integrierte ChaCha20-Poly1305- und AES-256-GCM-Verschlüsselung
+  - Integrierte ChaCha20-Poly1305- und AES-256-GCM-Verschlüsselung im Ruhezustand
   - Validiert durch mehrere komplexe Disaster-Recovery-Szenarien
 
 ## <a id="installation"></a>Installation
@@ -736,17 +736,17 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 
 ### <a id="hybrid-advanced"></a>Vektor-, Volltext- und Hybridabruf
 
-Volltextsuche (lexikalischer Abruf), dichter Vektorabruf und neuronaler Sparse-Abruf teilen sich eine Abfragekette (`matchText` / `matchVector` / `matchSparse`): kombinieren Sie sie mit strukturierten Prädikaten in derselben Kette oder fusionieren Sie mehrere Recall-Zweige. Scores und Kanaldiagnosen werden in `QueryResult.retrieval` zurückgegeben und sind 1:1 auf `data`-Zeilen ausgerichtet. Wenn nur Primärschlüssel und Scores nötig sind, bevorzugen Sie `.select(['id'])` (oder Ihren PK-Feldnamen), damit die Engine keine vollständigen Tabellenzeilen materialisiert — sonst lädt der Hybridabruf komplette Datensätze (inkl. großer Embeddings) und der Durchsatz kann stark sinken. Für dediziertes ANN ohne Filter oder Fusion liefert `db.vectorSearch(...)` mit demselben Kernsuchpfad `List<VectorSearchResult>` (Primärschlüssel + Score).
+BM25-Volltextsuche, dichte Vektorsuche (approximative Nächste-Nachbarn-Ähnlichkeitssuche) und neuronaler Sparse-Abruf teilen sich eine Abfragekette (`matchText` / `matchVector` / `matchSparse`) — für einheitliche Hybridsuche ohne separate Vektordatenbank oder Volltext-Suchmaschine. Kombinieren Sie sie mit strukturierten Prädikaten in derselben Kette oder fusionieren Sie mehrere Recall-Zweige (`weightedScore` oder Reciprocal Rank Fusion, RRF) für LLM-RAG, Agentengedächtnis und lokale Wissensbasen. Scores und Kanaldiagnosen werden in `QueryResult.retrieval` zurückgegeben und sind 1:1 auf `data`-Zeilen ausgerichtet. Wenn nur Primärschlüssel und Scores nötig sind, bevorzugen Sie `.select(['id'])` (oder Ihren PK-Feldnamen), damit die Engine keine vollständigen Tabellenzeilen materialisiert — sonst lädt der Hybridabruf komplette Datensätze (inkl. großer Embeddings) und der Durchsatz kann stark sinken. Für dediziertes ANN ohne Filter oder Fusion liefert `db.vectorSearch(...)` mit demselben Kernsuchpfad `List<VectorSearchResult>` (Primärschlüssel + Score).
 
 **Welchen Index wählen**:
 
 | Index | Stärken | Typische Szenarien |
 | :--- | :--- | :--- |
 | Regulärer Index (B-tree) | Feldgleichheit / Präfix / Bereich | Statusfilter, PK/FK, Sortierung und Joins |
-| Volltextindex (lexikalisch, `IndexType.text`) | Schlüsselwort-/Termtreffer innerhalb des Texts (ohne Embedding) | In-App-Suche, On-Device-Gedächtnisabruf, exakter Termkanal für RAG |
-| Dichter Vektorindex (`IndexType.vector`) | Semantische Ähnlichkeit, Paraphrasen | Semantische Suche, allgemeine RAG-Nachbarn |
+| Volltextindex (BM25, `IndexType.text`) | Schlüsselwort-/Termtreffer innerhalb des Texts (ohne Embedding) | In-App-Suche, Agentengedächtnis-Abruf, exakter Termkanal für RAG |
+| Dichter Vektorindex (`IndexType.vector`) | Semantische Ähnlichkeitssuche, Paraphrasen | Semantische Suche, Vektorsuche, allgemeine RAG-Nachbarn |
 | Neuraler Sparse-Index (`IndexType.sparse`) | Gewichtete Sparse-Semantik, eher interpretierbar | Sparse-Abruf; Mischung mit Volltext / dicht |
-| Hybrid (mehrere Wege in einer Kette) | Präzise Keyword-Treffer + semantische Absicherung | Produktions-RAG, Wissensbasen ohne Fehltreffer |
+| Hybrid (mehrere Wege in einer Kette) | Präzise Keyword-Treffer + semantische Absicherung | Produktions-LLM-RAG, lokale Wissensbasen & Hybridsuche |
 
 **Suchsichtbarkeit**: Nach erfolgreichem Insert/Update/Delete sind normale Indizes, Volltextindizes und Sparse-Indizes sofort suchbar. Die Sichtbarkeit der Vektorsuche steuert `ReadConsistency` (pro Abfrage `consistency`, oder global über `DataStoreConfig.defaultVectorReadConsistency`, Standard `auto`): nach seltenen oder kleinen Schreibvorgängen bleiben neue Vektoren sofort suchbar; bei anhaltend hoher Schreibfrequenz oder großen Batches priorisiert `auto` den Suchdurchsatz, und neue Daten werden nach Abschluss der Hintergrundsynchronisierung sichtbar. Nutzen Sie `strong`, wenn jede neueste Schreiboperation sofort suchbar sein muss, oder `eventual`, wenn nur synchronisierte Indexdaten durchsucht werden sollen.
 
@@ -799,12 +799,21 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Volltextsuche (lexikalisch; engine tokenizes TextQuery.text;
-//    or use pre-tokenized TextQuery.terms / termsWeighted)
+// 1) Volltextsuche (integrierte mehrsprachige Tokenisierung; keine externen Tokenizer oder Wörterbücher erforderlich)
+//    - TextQuery.text: Freitextsuche (z. B. Suchfeld); die Engine tokenisiert automatisch und
+//      gleicht über `operator` (`or` Standard / `and`) ab
 final textHits = await db
     .query('documents')
     .select(['id'])
     .matchText('content', TextQuery.text('distributed kernel storage'))
+    .limit(5);
+
+//    - TextQuery.terms / termsWeighted: exaktes Einheits-Matching (jeder Eintrag muss als ganze
+//      Einheit treffen — ideal für exakte Schlüsselwörter, Versionen, Symbole oder gewichtete Terme)
+final exactHits = await db
+    .query('documents')
+    .select(['id'])
+    .matchText('content', TextQuery.terms(['ToStore-v3.6.5', 'C++']))
     .limit(5);
 
 // 2) Neural sparse retrieval
@@ -880,10 +889,13 @@ final ann = await db.vectorSearch(
 **Parameter des verketteten Abrufs** (jedes `match*` / `orMatch*`, plus `limit` in der Kette):
 
 - Text
-  - `TextQuery.text`: wird von der Engine tokenisiert
-  - `TextQuery.terms` / `termsWeighted`: vorab tokenisiert; kein zweiter Durchlauf; lateinische Terme müssen zur Indexseite passen (meist Kleinbuchstaben)
-  - `operator`: `or` (Standard; Ranking über Vereinigung) oder `and` (jeder positiv gewichtete Term muss treffen, dann Ranking)
-  - Phrasen-Matching wird nicht unterstützt
+  - Die integrierte mehrsprachige Tokenisierung unterstützt leerzeichengetrennte Schriften, CJK/Kana/Hangul sowie leerzeichenlose südostasiatische Schriften von Haus aus — keine externen Tokenizer oder Wörterbücher erforderlich.
+  - Optionales `TextIndexConfig` auf `IndexSchema` (`textConfig`; Änderungen gelten sofort für neue Schreibvorgänge und Abfragen ohne Index-Neuaufbau):
+    - `emitCjkUnigrams` (Standard `false`): indiziert zusätzlich einzelne CJK-Zeichen innerhalb mehrzeicheniger Folgen (nur aktivieren, wenn Einzelzeichen-CJK-Treffer benötigt werden; isolierte Einzelzeichen werden immer indiziert)
+    - `foldDiacritics` (Standard `false`): faltet lateinische Akzente/Diakritika auf ASCII-Basisbuchstaben (z. B. `café` → `cafe`, `über` → `uber`)
+  - `TextQuery.text(String)` — **Freitextsuche** (z. B. Suchfeld): Die Engine tokenisiert automatisch und gleicht per `operator` ab (`or` Standard: beliebiger Token, nach Relevanz sortiert; `and`: alle Tokens). Unterstützt Groß-/Kleinschreibungs- und Vollbreiten-Normalisierung sowie gängige Symbol-/Kompositum-Tokens (`C++`, `.NET`, `AT&T`, `$100`, `alice@example.com`, `ToStore-v3.6.5`, `1920*1080`, `37°C`).
+  - `TextQuery.terms(List<String>)` / `termsWeighted(List<TextTerm>)` — **Exaktes Einheits- & gewichtetes Matching**: Jeder Eintrag wird als unteilbare Einheit abgeglichen (alle Bestandteile des Eintrags müssen gemeinsam zutreffen — ideal für exakte Begriffe, Symbole, Versionen oder individuelle Termgewichte wie `C++`, `.NET`, `ToStore-v3.6.5`, `alice@example.com`). Mehrere Einträge werden über `operator` (`or` / `and`) kombiniert.
+  - `operator`: `or` (Standard; beliebiger Token/Eintrag) oder `and` (jeder Token/Eintrag muss treffen, dann Ranking)
 - Sparse
   - `SparseVectorData` / `SparseVectorData.fromMap(...)`: Sparse-Abfragevektor
   - Dokumentseitige Gewichte sollten vorzugsweise in `(0, 1]` liegen
@@ -1943,6 +1955,10 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="platform-runtime"></a>Plattform- und Laufzeitunterstützung
+
+Die Dart-Implementierung von ToStore ist vollständig in reinem Dart geschrieben — ohne native Binärabhängigkeiten oder Plattform-Channel-Konfiguration, sofort einsatzbereit unter Android, iOS, macOS, Windows, Linux, HarmonyOS, Dart-Servern und Web (unterstützt JavaScript- sowie WebAssembly-/Wasm-Ziele mit persistenter Speicherung über IndexedDB).
 
 ### <a id="bundle-size"></a>App-Größenoptimierung (Module nach Bedarf)
 

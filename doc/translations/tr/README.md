@@ -38,11 +38,11 @@
 
 ## <a id="why-tostore"></a>Neden ToStore'u Seçmelisiniz?
 
-ToStore, AGI çağı için modern bir veri motorudur; birleşik mimariyle yerel, uç ve bulut senaryolarını kapsar. İlişkisel yapılandırılmış veri, anahtar-değer, yoğun vektör, nöral seyrek vektör ve yapılandırılmamış metni bir arada taşır; yerleşik tam metin arama (sözcüksel getirme), vektör arama, nöral seyrek getirme ve çok kipli hibrit getirme — anlamsal çağrışım ile kesin olgusal getirmenin füzyonu — sunar. İşlem ve getirme performansı veri ölçeğinden mantıksal olarak ayrılır — sıradan bir uç tek düğüm bile ultra büyük ölçeği taşıyabilir; kapasite disk alanıyla belirlenir.
+ToStore, AGI çağı için yeni nesil bir veri motorudur; birleşik mimariyle yerel, uç ve bulut senaryolarını kapsar. İlişkisel yapılandırılmış veri, anahtar-değer, yoğun vektör, nöral seyrek vektör ve yapılandırılmamış metni bir arada taşır; yerleşik BM25 tam metin arama, vektör arama, nöral seyrek getirme ve çok kipli hibrit arama — anlamsal çağrışım ile kesin olgusal getirmenin füzyonu — sunar. İşlem ve getirme performansı veri ölçeğinden mantıksal olarak ayrılır — sıradan bir uç tek düğüm bile ultra büyük ölçeği taşıyabilir; kapasite disk alanıyla belirlenir.
 
-Çalışma zamanı modellemesi ve engelsiz yürütme yolları mimari evrimi her zaman çevrimiçi tutar: bildirimsel şema değişiklikleri, anahtar rotasyonu ve büyük ölçekli yeniden yapılandırma kesintisiz tamamlanır. Ajan güdümlü özerk modelleme ve dinamik bellek evriminin yanı sıra otomatik işletim, özerk evrim ve sürekli yinelemeyi destekler — hizmet kesintisi olmadan. ACID işlemleri, karmaşık ilişkisel sorgular (JOIN'ler, basamaklı yabancı anahtarlar), tablo düzeyinde TTL, kapasite tahliyesi (FIFO / LRU), toplama, atomik ifadeler, şifreleme, çoklu alan yalıtımı ve küresel paylaşım, kendi kendine iyileşme ve standartlaştırılmış durum kodu protokolü gibi kurumsal yetenekler sunar; yüksek eşzamanlı iş yükleri, sandbox simülasyonu ve çok kiracılı senaryoların yanı sıra ajanların bellek metabolizması, özne bilişsel yalıtımı ve kolektif bilgi paylaşımı, deterministik geri bildirim ve öz-düzeltme ihtiyaçlarına da doğal olarak uyum sağlar.
+Çalışma zamanı modellemesi ve engelsiz yürütme yolları mimari evrimi her zaman çevrimiçi tutar: bildirimsel şema değişiklikleri, anahtar rotasyonu ve büyük ölçekli yeniden yapılandırma kesintisiz tamamlanır. Özerk modelleme ve dinamik ajan belleği evriminin yanı sıra otomatik işletim, özerk evrim ve sürekli yinelemeyi destekler — hizmet kesintisi olmadan. ACID işlemleri, karmaşık ilişkisel sorgular (JOIN'ler, basamaklı yabancı anahtarlar), tablo düzeyinde TTL, kapasite tahliyesi (FIFO / LRU), toplama, atomik ifadeler, şifreleme, çoklu alan yalıtımı ve küresel paylaşım, kendi kendine iyileşme ve standartlaştırılmış durum kodu protokolü gibi kurumsal veritabanı yetenekleri sunar; yüksek eşzamanlı iş yükleri, sandbox simülasyonu ve çok kiracılı senaryoların yanı sıra ajanların bellek metabolizması, özne bilişsel yalıtımı ve kolektif bilgi paylaşımı, deterministik geri bildirim ve öz-düzeltme ihtiyaçlarına da doğal olarak uyum sağlar.
 
-Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş ajanlar üretime geçtikçe hesaplama cihaza uzanır: terminaller yerel üretim, çevre algılama, gerçek zamanlı karar ve veri işbirliği için akıllı düğümler olur. Geleneksel veritabanları düşük gecikme, yüksek kullanılabilirlik, çevrimdışı öncelik ve çevrimiçi evrimi aynı anda karşılamakta zorlanır. ToStore bunun için doğdu — Self-Routing dağıtık düğüm mimarisi ve birden fazla dağıtık birincil anahtar algoritmasıyla düğümler yüksek özerklikte ve esnek yatay ölçeklenebilir. Yerel bağımsız motor olarak hemen kullanın veya uç–bulut işbirlikli bulut çok düğümlü kümeye evriltin — çok kipli etkileşim, kısa ve uzun vadeli bellek, RAG, yerel bilgi tabanları, uzamsal modelleme ve uç özerk işbirliği için veri temeli.
+Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş ajanlar üretime geçtikçe hesaplama cihaza uzanır: terminaller yerel üretim, çevre algılama, gerçek zamanlı karar ve veri işbirliği için akıllı düğümler olur. Geleneksel tek amaçlı mimariler düşük gecikme, yüksek kullanılabilirlik, çevrimdışı öncelik ve çevrimiçi evrimi aynı anda karşılamakta zorlanır. ToStore bunun için doğdu — Self-Routing dağıtık düğüm mimarisi ve birden fazla dağıtık birincil anahtar algoritmasıyla düğümler yüksek özerklikte ve esnek yatay ölçeklenebilir. Yerel öncelikli gömülü veritabanı olarak hemen kullanın veya uç–bulut işbirlikli bulut çok düğümlü kümeye evriltin — LLM uygulamaları, çok kipli etkileşim, kısa ve uzun vadeli ajan belleği, RAG, yerel bilgi tabanları, uzamsal modelleme ve cihaz içi yapay zekâ özerk işbirliği için veri temeli.
 
 ## <a id="key-features"></a>Temel Özellikler
 
@@ -58,14 +58,14 @@ Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş
   - Esnek yatay ölçeklendirme; yüke göre dinamik genişleme ve görev dağıtımı
 
 - 🌐 **Birleşik Platformlar Arası Veri Motoru**
-  - Mobil, masaüstü, web ve sunucu ortamlarında birleşik API
-  - İlişkisel verileri, yoğun / nöral seyrek vektörleri ve metin getirmeyi kapsar
-  - Yerel depolamadan uç-bulut işbirliğine kadar eksiksiz veri hattı
+  - Mobil, masaüstü, sunucu ve Web (Wasm / IndexedDB) için birleşik API
+  - Çok modelli depolama: ilişkisel tablolar, KV, yoğun / seyrek vektörler ve metin
+  - Yerel ikili bağımlılığı olmayan saf Dart SDK — uçtan buluta ölçeklenir
 
-- 🔍 **Yapılandırılmış Sorgular ve Hibrit Getirme**
+- 🔍 **Yapılandırılmış Sorgular ve Hibrit Arama**
   - Karmaşık yüklemler, JOIN'ler, toplama işlemleri, tablo düzeyinde TTL ve kapasite temizleme (FIFO / LRU)
-  - Tam metin arama (sözcüksel), yoğun vektör ve nöral seyrek getirme aynı sorgu zincirinde
-  - Çok yollu getirme füzyon sıralaması; puanlar ve kanal tanılaması sonuçta döner
+  - BM25 tam metin arama, vektör arama ve nöral seyrek getirme tek zincirde
+  - Çok yollu füzyon sıralaması (ağırlıklı / RRF), puanlar ve kanal tanılamasıyla
 
 - ⚡ **Paralel Yürütme ve Kaynak Planlama**
   - Soğuk başlatma veri ölçeğinden bağımsız olarak yaklaşık 35 ms kalır
@@ -75,7 +75,7 @@ Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş
 - 🔐 **Çevrimdışı Öncelikli ve Gizlilik**
   - Verileri cihazda tutun ve çevrimdışı kullanılabilir kılın; bulut bağımlılığını ve maruziyet yüzeyini azaltın
   - İsteğe bağlı küresel paylaşımla çoklu alan yalıtımı—çok kullanıcılı / çoklu kiracıya hazır
-  - Entegre ChaCha20-Poly1305 ve AES-256-GCM şifrelemesi
+  - Entegre ChaCha20-Poly1305 ve AES-256-GCM durağan veri şifrelemesi
   - Birden fazla karmaşık afet kurtarma senaryosu ile doğrulanmıştır
 
 ## <a id="installation"></a>Kurulum
@@ -736,17 +736,17 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 
 ### <a id="hybrid-advanced"></a>Vektör, Tam Metin ve Hibrit Getirme
 
-Tam metin arama (sözcüksel getirme), yoğun vektör ve nöral seyrek getirme aynı sorgu zincirini paylaşır (`matchText` / `matchVector` / `matchSparse`): aynı zincirde yapılandırılmış koşullarla birleştirilebilir veya birden fazla getirme dalı kaynaştırılabilir. Skorlar ve kanal tanıları `QueryResult.retrieval` içinde döner ve `data` satırlarıyla 1:1 hizalanır. Yalnızca birincil anahtar ve skor gerektiğinde `.select(['id'])` (veya PK alan adınız) tercih edin; böylece motor tam satırları yüklemez — aksi halde hibrit getirme eksiksiz kayıtları (büyük embedding’ler dahil) materyalize eder ve verim keskin düşebilir. Filtre veya füzyon olmadan özel ANN için `db.vectorSearch(...)` aynı çekirdek arama yoluyla `List<VectorSearchResult>` (birincil anahtar + skor) döndürür.
+BM25 tam metin arama, yoğun vektör arama (yaklaşık en yakın komşu benzerlik araması) ve nöral seyrek getirme aynı sorgu zincirini paylaşır (`matchText` / `matchVector` / `matchSparse`) ve ayrı bir vektör veritabanı ya da tam metin arama motoru gerektirmeden birleşik hibrit arama sunar. Aynı zincirde yapılandırılmış koşullarla birleştirilebilir veya LLM RAG, ajan belleği ve yerel bilgi tabanı iş akışları için birden fazla getirme dalı (`weightedScore` veya Reciprocal Rank Fusion, RRF) kaynaştırılabilir. Skorlar ve kanal tanıları `QueryResult.retrieval` içinde döner ve `data` satırlarıyla 1:1 hizalanır. Yalnızca birincil anahtar ve skor gerektiğinde `.select(['id'])` (veya PK alan adınız) tercih edin; böylece motor tam satırları yüklemez — aksi halde hibrit getirme eksiksiz kayıtları (büyük embedding’ler dahil) materyalize eder ve verim keskin düşebilir. Filtre veya füzyon olmadan özel ANN için `db.vectorSearch(...)` aynı çekirdek arama yoluyla `List<VectorSearchResult>` (birincil anahtar + skor) döndürür.
 
 **Hangi dizin kullanılmalı**:
 
 | Dizin | Güçlü olduğu yer | Tipik senaryolar |
 | :--- | :--- | :--- |
 | Sıradan dizin (B-tree) | Alan eşitliği / önek / aralık | Durum filtreleri, PK/FK, sıralama ve join |
-| Tam metin dizini (sözcüksel, `IndexType.text`) | Metin içinde anahtar sözcük/terim isabeti (embedding gerekmez) | Uygulama içi arama, cihaz üzeri bellek geri çağırma, RAG için kesin terim kanalı |
-| Yoğun vektör dizini (`IndexType.vector`) | Anlamsal benzerlik ve yeniden ifade | Anlamsal arama, genel RAG komşuları |
+| Tam metin dizini (BM25, `IndexType.text`) | Metin içinde anahtar sözcük/terim isabeti (embedding gerekmez) | Uygulama içi arama, ajan belleği geri çağırma, RAG için kesin terim kanalı |
+| Yoğun vektör dizini (`IndexType.vector`) | Anlamsal benzerlik araması ve yeniden ifade | Anlamsal arama, vektör arama, genel RAG komşuları |
 | Nöral seyrek dizin (`IndexType.sparse`) | Ağırlıklı seyrek anlambilim, daha yorumlanabilir | Seyrek getirme; tam metin / yoğun ile karışım |
-| Hibrit (bir zincirde çok yol) | Anahtar sözcüklerde kesin eşleşme + anlamsal kapsam | Üretim RAG, kaçırmayan bilgi tabanları |
+| Hibrit (bir zincirde çok yol) | Anahtar sözcüklerde kesin eşleşme + anlamsal kapsam | Üretim LLM RAG, yerel bilgi tabanları ve hibrit arama |
 
 **Arama görünürlüğü**: Insert/update/delete başarı döndükten sonra sıradan dizinler, tam metin dizinleri ve seyrek dizinler hemen aranabilir. Vektör arama görünürlüğü `ReadConsistency` ile kontrol edilir (sorgu başına `consistency`, veya genel `DataStoreConfig.defaultVectorReadConsistency`, varsayılan `auto`): düşük frekanslı veya küçük yazmalardan sonra yeni vektörler hemen aranabilir kalır; sürekli yüksek frekanslı veya büyük toplu yazmalar sırasında `auto` arama verimini önceler ve yeni veriler arka plan senkronizasyonu tamamlanınca görünür. Her en son yazmanın hemen aranabilir olması gerekiyorsa `strong`, yalnızca senkronize edilmiş dizin verisini aramak için `eventual` kullanın.
 
@@ -799,12 +799,21 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Tam metin arama (sözcüksel; engine tokenizes TextQuery.text;
-//    or use pre-tokenized TextQuery.terms / termsWeighted)
+// 1) Tam metin arama (yerleşik çok dilli tokenleştirme; harici tokenleştirici veya sözlük gerekmez)
+//    - TextQuery.text: serbest metin araması (örn. arama kutusu); motor sorguyu otomatik
+//      tokenleştirir ve `operator` (`or` varsayılan / `and`) ile eşleştirir
 final textHits = await db
     .query('documents')
     .select(['id'])
     .matchText('content', TextQuery.text('distributed kernel storage'))
+    .limit(5);
+
+//    - TextQuery.terms / termsWeighted: tam birim eşleştirme (her öğe bütün bir birim olarak
+//      eşleşmelidir — kesin anahtar kelimeler, sürümler, semboller veya ağırlıklı terimler için ideal)
+final exactHits = await db
+    .query('documents')
+    .select(['id'])
+    .matchText('content', TextQuery.terms(['ToStore-v3.6.5', 'C++']))
     .limit(5);
 
 // 2) Neural sparse retrieval
@@ -880,10 +889,13 @@ final ann = await db.vectorSearch(
 **Zincirli getirme parametreleri** (her `match*` / `orMatch*` ve sorgu zincirindeki `limit`):
 
 - Metin
-  - `TextQuery.text`: motor tarafından tokenleştirilir
-  - `TextQuery.terms` / `termsWeighted`: önceden tokenleştirilmiş; ikinci geçiş yok; Latin terimler indeks tarafıyla eşleşmeli (genellikle küçük harf)
-  - `operator`: `or` (varsayılan; birleşim sıralaması) veya `and` (her pozitif ağırlıklı terim isabet etmeli, sonra sırala)
-  - İfade eşleştirme desteklenmez
+  - Yerleşik çok dilli tokenleştirme, boşlukla ayrılan alfabeleri, CJK/Kana/Hangul ve boşluksuz Güneydoğu Asya yazılarını doğrudan destekler — harici tokenleştirici veya sözlük gerekmez.
+  - `IndexSchema` (`textConfig`) üzerinde isteğe bağlı `TextIndexConfig` (değişiklikler mevcut indeksleri yeniden oluşturmadan yeni yazma ve sorgulara anında uygulanır):
+    - `emitCjkUnigrams` (varsayılan `false`): çok karakterli CJK dizileri içindeki tekil CJK karakterlerini de indeksler (yalnızca tek CJK karakter eşleştirmesi gerektiğinde etkinleştirin; tek başına duran karakterler her zaman indekslenir)
+    - `foldDiacritics` (varsayılan `false`): Latin aksan/diyakritiklerini temel ASCII harflere dönüştürür (örn. `café` → `cafe`, `über` → `uber`)
+  - `TextQuery.text(String)` — **Serbest metin araması** (örn. arama kutusu): motor sorguyu otomatik tokenleştirir ve `operator` ile eşleştirir (`or` varsayılan: herhangi bir token, ilgililiğe göre sıralı; `and`: tüm tokenlar). Büyük/küçük harf, tam genişlik normalizasyonu ve yaygın sembol/bileşik tokenları (`C++`, `.NET`, `AT&T`, `$100`, `alice@example.com`, `ToStore-v3.6.5`, `1920*1080`, `37°C`) destekler.
+  - `TextQuery.terms(List<String>)` / `termsWeighted(List<TextTerm>)` — **Tam birim ve ağırlıklı eşleştirme**: her öğe bölünmez bir birim olarak eşleştirilir (öğenin tüm parçaları birlikte eşleşmelidir — `C++`, `.NET`, `ToStore-v3.6.5`, `alice@example.com` gibi kesin kelimeler, semboller, sürümler veya terim ağırlıkları için ideal). Birden fazla öğe `operator` (`or` / `and`) ile birleştirilir.
+  - `operator`: `or` (varsayılan; herhangi bir token/öğe) veya `and` (her token/öğe eşleşmeli, sonra sırala)
 - Seyrek
   - `SparseVectorData` / `SparseVectorData.fromMap(...)`: seyrek sorgu vektörü
   - Belge tarafı ağırlıklar tercihen `(0, 1]` aralığında olmalı
@@ -1942,6 +1954,10 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="platform-runtime"></a>Platform ve Çalışma Zamanı Desteği
+
+ToStore'un Dart uygulaması saf Dart ile yazılmıştır; yerel ikili bağımlılık veya platform kanalı kurulumu gerektirmez ve Android, iOS, macOS, Windows, Linux, HarmonyOS, Dart sunucuları ile Web'de (JavaScript ve WebAssembly / Wasm hedeflerini destekler; tarayıcı kalıcılığı IndexedDB ile sağlanır) sıfır yapılandırmayla çalışır.
 
 ### <a id="bundle-size"></a>Paket Boyutu Optimizasyonu (İsteğe Bağlı Modüller)
 

@@ -33,15 +33,61 @@ abstract final class WmbpScore {
     return q;
   }, growable: false);
 
-  /// Saturating term frequency mapped into doc-side q8.
+  /// Piecewise log-damped BM25 document-length normalization parameters for
+  /// stateless doc-side q8 quantization.
+  ///
+  /// Anchored at `pivot = 32` effective words (`norm = 1.0`, matching legacy
+  /// TF-only q8 = 116 at `tf = 1`): short titles (`<= 32`) scale gently in
+  /// `[0.75, 1.00]`, while longer documents (`> 32`) damp logarithmically up
+  /// to `1.85` so long-document saturation stays smooth without abrupt cliffs.
+  static const double bm25K1 = 1.2;
+  static const double bm25Slope = 0.25;
+  static const double bm25PivotDocLen = 32.0;
+  static const double bm25MinNorm = 0.75;
+  static const double bm25MaxNorm = 1.85;
+
+  /// Precomputes `k1 * norm(docLen)` once per document for [quantizeTermFrequencyWithNorm].
   @pragma('vm:prefer-inline')
-  static int quantizeTermFrequency(int tf) {
+  static double bm25K1Norm(int docLen) {
+    if (docLen <= 0) return bm25K1 * bm25MinNorm;
+    final double norm;
+    if (docLen <= 32) {
+      norm = bm25MinNorm + bm25Slope * (docLen / bm25PivotDocLen);
+    } else {
+      final double raw =
+          1.0 + bm25Slope * (math.log(docLen / bm25PivotDocLen) / math.ln2);
+      norm = raw > bm25MaxNorm ? bm25MaxNorm : raw;
+    }
+    return bm25K1 * norm;
+  }
+
+  /// Fast per-term BM25 q8 quantization using a precomputed [k1Norm].
+  @pragma('vm:prefer-inline')
+  static int quantizeTermFrequencyWithNorm(int tf, double k1Norm) {
     if (tf <= 0) return 0;
-    if (tf < 64) return _tfTable[tf];
-    final double sat = tf / (tf + 1.2);
+    final double sat = tf / (tf + k1Norm);
     var q = (sat * 255.0).round();
+    if (q < 1) q = 1;
     if (q > 255) q = 255;
     return q;
+  }
+
+  /// Saturating term frequency mapped into doc-side q8.
+  ///
+  /// When [docLen] is supplied (`> 0`), applies stateless BM25 pivoted length
+  /// normalization (`k1=1.2, b=0.5, pivot=64`) so concise exact matches are
+  /// not outscored by incidental mentions inside very long documents.
+  @pragma('vm:prefer-inline')
+  static int quantizeTermFrequency(int tf, {int? docLen}) {
+    if (tf <= 0) return 0;
+    if (docLen == null || docLen <= 0) {
+      if (tf < 64) return _tfTable[tf];
+      final double sat = tf / (tf + bm25K1);
+      var q = (sat * 255.0).round();
+      if (q > 255) q = 255;
+      return q;
+    }
+    return quantizeTermFrequencyWithNorm(tf, bm25K1Norm(docLen));
   }
 
   /// Query-time collection weight in milli-units. Zero df yields 0.
@@ -76,16 +122,27 @@ abstract final class WmbpScore {
 
   /// Query-compile scale for CJK unigrams. Non-unigram [milli] is unchanged.
   /// Positive input never collapses to 0 (term stays searchable).
+  ///
+  /// When [emitCjkUnigrams] is `false`, any CJK unigram present in the query
+  /// is an isolated single character (higher signal than split unigrams from
+  /// multi-character runs), so a gentler scale (`1/2` solo, `1/3` with bigram)
+  /// is applied.
   static int applyCjkUnigramQueryScale(
     int milli, {
     required bool isCjkUnigram,
     required bool queryHasCjkBigram,
+    bool emitCjkUnigrams = true,
   }) {
     if (!isCjkUnigram || milli <= 0) return milli;
-    final int scaled = queryHasCjkBigram
-        ? (milli * cjkUnigramWithBigramQueryWeightNum) ~/
-            cjkUnigramWithBigramQueryWeightDen
-        : (milli * cjkUnigramQueryWeightNum) ~/ cjkUnigramQueryWeightDen;
+    final int scaled;
+    if (!emitCjkUnigrams) {
+      scaled = queryHasCjkBigram ? (milli ~/ 3) : (milli ~/ 2);
+    } else {
+      scaled = queryHasCjkBigram
+          ? (milli * cjkUnigramWithBigramQueryWeightNum) ~/
+              cjkUnigramWithBigramQueryWeightDen
+          : (milli * cjkUnigramQueryWeightNum) ~/ cjkUnigramQueryWeightDen;
+    }
     return scaled < 1 ? 1 : scaled;
   }
 

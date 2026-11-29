@@ -140,7 +140,7 @@ IndexSchema({
   required List<String> fields,
   bool unique = false,
   IndexType type = IndexType.btree, // btree | vector | text | sparse
-  // vector indexes also use VectorIndexConfig (see Vector/Hybrid module)
+  // vector indexes require VectorIndexConfig; text indexes accept optional TextIndexConfig
 });
 ```
 

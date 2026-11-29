@@ -12,26 +12,47 @@ import 'package:tostore/tostore.dart';
 ///   - article   ~8 KiB  — short full-article bodies
 ///
 /// Reports indexing OPS (when growing corpus) and search QPS (Top-K=10, OR).
-/// Database directory is reused across runs; only the deficit to [corpusSize]
-/// is inserted, then [ToStore.flush] so sealed text pages are measured.
+/// By default, the benchmark starts with a clean database directory and removes
+/// it on exit so every run measures fresh indexing and sealed search without
+/// leaving temporary files behind. Set `TOSTORE_TEXT_BENCH_REUSE=1` to keep and
+/// reuse the directory across runs.
 ///
 /// Usage:
 ///   dart run example/test/text_search_throughput_benchmark.dart
 ///
 /// Optional env overrides:
-///   TOSTORE_TEXT_BENCH_CLEAR=1
+///   TOSTORE_TEXT_BENCH_LANG=en|zh          (default: en)
+///   TOSTORE_TEXT_BENCH_WRITE_MODE=batch|single (default: batch)
+///   TOSTORE_TEXT_BENCH_REUSE=1             (keep & reuse directory across runs)
+///   TOSTORE_TEXT_BENCH_CLEAR=1             (force clear before run even with REUSE=1)
 ///   TOSTORE_TEXT_BENCH_CORPUS=10000
 ///   TOSTORE_TEXT_BENCH_QUERIES=1000
 ///   TOSTORE_TEXT_BENCH_WARMUP=1000
 ///   TOSTORE_TEXT_BENCH_TIERS=title,passage
 void main() async {
+  final lang = (Platform.environment['TOSTORE_TEXT_BENCH_LANG'] ?? 'en')
+      .trim()
+      .toLowerCase();
+  final isZh = lang == 'zh' || lang == 'cn' || lang == 'chinese';
+
+  final writeMode =
+      (Platform.environment['TOSTORE_TEXT_BENCH_WRITE_MODE'] ?? 'batch')
+          .trim()
+          .toLowerCase();
+  final isSingleInsert =
+      writeMode == 'single' || writeMode == 'one' || writeMode == 'insert';
+
   final dbDir = Directory(
-    '${Directory.systemTemp.path}/tostore_bench_text_search',
+    '${Directory.systemTemp.path}/${isZh ? 'tostore_bench_text_search_zh' : 'tostore_bench_text_search'}',
   );
 
-  final shouldClear = Platform.environment['TOSTORE_TEXT_BENCH_CLEAR'] == '1' ||
+  final reuseDir = Platform.environment['TOSTORE_TEXT_BENCH_REUSE'] == '1' ||
+      Platform.environment['TOSTORE_TEXT_BENCH_REUSE']?.toLowerCase() == 'true';
+  final forceClear = Platform.environment['TOSTORE_TEXT_BENCH_CLEAR'] == '1' ||
       Platform.environment['TOSTORE_TEXT_BENCH_CLEAR']?.toLowerCase() == 'true';
-  if (shouldClear && dbDir.existsSync()) {
+  final shouldClearBefore = !reuseDir || forceClear;
+  final shouldCleanupAfter = !reuseDir;
+  if (shouldClearBefore && dbDir.existsSync()) {
     stdout.writeln('Clearing existing benchmark database: ${dbDir.path}');
     dbDir.deleteSync(recursive: true);
   }
@@ -72,14 +93,17 @@ void main() async {
 
   stdout.writeln(
       '================================================================');
-  stdout.writeln(' ToStore Text Search Throughput Benchmark (matchText)');
+  stdout.writeln(
+      ' ToStore Text Search Throughput Benchmark (matchText, lang=${isZh ? 'zh' : 'en'})');
   stdout.writeln(
       '================================================================');
   stdout.writeln('Database path:     ${dbDir.path}');
   stdout.writeln(
       'Doc tiers:         ${tiers.map((t) => '${t.name}~${t.targetBytes}B').join(', ')}');
-  stdout
-      .writeln('Corpus target:     $corpusSize docs/table (reuse if present)');
+  stdout.writeln(
+      'Corpus target:     $corpusSize docs/table (${reuseDir ? 'reuse if present' : 'fresh clean run'})');
+  stdout.writeln(
+      'Write mode:        ${isSingleInsert ? 'single (db.insert)' : 'batch (db.batchInsert, $insertBatchSize/batch)'}');
   stdout.writeln('Top-K:             $topK');
   stdout.writeln('Match operator:    TextMatchOperator.or');
   stdout.writeln('Warmup queries:    $warmupCount');
@@ -99,8 +123,9 @@ void main() async {
     for (final tier in tiers) _textSchema(tier.name, fieldName),
   ];
 
+  ToStore? db;
   try {
-    final db = await ToStore.open(
+    db = await ToStore.open(
       dbPath: dbDir.path,
       schemas: schemas,
     );
@@ -118,6 +143,8 @@ void main() async {
           topK: topK,
           totalRounds: totalRounds,
           insertBatchSize: insertBatchSize,
+          isZh: isZh,
+          isSingleInsert: isSingleInsert,
         ),
       );
     }
@@ -148,11 +175,20 @@ void main() async {
     stdout.writeln('for larger sealed-page runs.\n');
 
     await db.close();
-    exit(0);
+    db = null;
   } catch (e, st) {
     stderr.writeln('Benchmark Error: $e\n$st');
     exitCode = 1;
+  } finally {
+    if (db != null) {
+      await db.close();
+    }
+    if (shouldCleanupAfter && dbDir.existsSync()) {
+      stdout.writeln('Cleaning up benchmark database: ${dbDir.path}');
+      dbDir.deleteSync(recursive: true);
+    }
   }
+  exit(exitCode);
 }
 
 String _pad(String s, int w) => s.padLeft(w);
@@ -195,6 +231,8 @@ Future<_TierSummary> _runTier({
   required int topK,
   required int totalRounds,
   required int insertBatchSize,
+  required bool isZh,
+  required bool isSingleInsert,
 }) async {
   final tableName = _tableName(tier.name);
 
@@ -222,8 +260,10 @@ Future<_TierSummary> _runTier({
       final chunk = math.min(insertBatchSize, missing - generated);
       final records = List<Map<String, dynamic>>.generate(chunk, (i) {
         final seq = existingCount + generated + i;
-        final body = _syntheticDoc(rng, tier.targetBytes, seq);
-        totalBytes += body.length;
+        final body = isZh
+            ? _syntheticZhDoc(rng, tier.targetBytes, seq)
+            : _syntheticDoc(rng, tier.targetBytes, seq);
+        totalBytes += isZh ? body.length * 3 : body.length;
         return {
           fieldName: body,
           'category': 'cat_${seq % 32}',
@@ -235,23 +275,42 @@ Future<_TierSummary> _runTier({
 
     final swInsert = Stopwatch()..start();
     var inserted = 0;
-    for (final records in batches) {
-      final res = await db.batchInsert(
-        tableName,
-        records,
-        allowPartialErrors: false,
-        returnResultDetails: false,
-      );
-      if (res.hasErrors) {
-        throw StateError(
-          'batchInsert failed at offset $inserted: ${res.message}',
-        );
+    if (isSingleInsert) {
+      for (final records in batches) {
+        for (final record in records) {
+          final res = await db.insert(tableName, record);
+          if (res.hasErrors) {
+            throw StateError(
+              'insert failed at offset $inserted: ${res.message}',
+            );
+          }
+          inserted++;
+          if (inserted == 1 ||
+              inserted % (insertBatchSize * 5) == 0 ||
+              inserted == missing) {
+            stdout.writeln('  Inserted $inserted / $missing');
+          }
+        }
       }
-      inserted += records.length;
-      if (inserted == records.length ||
-          inserted % (insertBatchSize * 5) == 0 ||
-          inserted == missing) {
-        stdout.writeln('  Inserted $inserted / $missing');
+    } else {
+      for (final records in batches) {
+        final res = await db.batchInsert(
+          tableName,
+          records,
+          allowPartialErrors: false,
+          returnResultDetails: false,
+        );
+        if (res.hasErrors) {
+          throw StateError(
+            'batchInsert failed at offset $inserted: ${res.message}',
+          );
+        }
+        inserted += records.length;
+        if (inserted == records.length ||
+            inserted % (insertBatchSize * 5) == 0 ||
+            inserted == missing) {
+          stdout.writeln('  Inserted $inserted / $missing');
+        }
       }
     }
     swInsert.stop();
@@ -284,7 +343,7 @@ Future<_TierSummary> _runTier({
   final queryRng = math.Random(20261014 + tier.targetBytes);
   final queries = List<TextQuery>.generate(
     searchCount,
-    (_) => _syntheticQuery(queryRng),
+    (_) => isZh ? _syntheticZhQuery(queryRng) : _syntheticQuery(queryRng),
   );
 
   Future<({int elapsedMs, double qps, double usPerQuery, double avgHits})>
@@ -426,6 +485,59 @@ TextQuery _syntheticQuery(math.Random rng) {
   }
   // Pre-tokenized Latin tokens (already lower-case); engine does not resegment.
   return TextQuery.terms(terms);
+}
+
+/// Deterministic 50,000-word Chinese lexicon (2–4 char words drawn from a
+/// Zipf-skewed 600-character high-frequency CJK pool, yielding ~40k–80k unique
+/// bigrams across 10k docs — comparable to real Chinese & the 50k English pool).
+const _zhCharPoolSize = 600;
+final List<String> _zhLexicon = () {
+  final rng = math.Random(20260808);
+  return List<String>.generate(_lexiconSize, (_) {
+    final len = 2 + rng.nextInt(3); // 2, 3, or 4 chars
+    final codes = List<int>.generate(
+      len,
+      (_) {
+        final u = rng.nextDouble();
+        final idx =
+            (u * u * _zhCharPoolSize).floor().clamp(0, _zhCharPoolSize - 1);
+        return 0x4E00 + idx;
+      },
+      growable: false,
+    );
+    return String.fromCharCodes(codes);
+  }, growable: false);
+}();
+
+String _syntheticZhDoc(math.Random rng, int targetBytes, int seq) {
+  // Each BMP CJK char is 3 UTF-8 bytes.
+  final targetChars = math.max(12, targetBytes ~/ 3);
+  final buf = StringBuffer('文档$seq：');
+  while (buf.length < targetChars) {
+    if (buf.length > 6 && rng.nextDouble() < 0.14) {
+      buf.write(rng.nextBool() ? '，' : '。');
+    }
+    final word = _zhLexicon[_zipfIndex(rng)];
+    if (buf.length + word.length > targetChars &&
+        buf.length >= targetChars * 0.9) {
+      break;
+    }
+    buf.write(word);
+  }
+  return buf.toString();
+}
+
+/// 70% short Chinese queries (1–2 words), 30% medium (3–5 words) via
+/// [TextQuery.text] so the full Chinese tokenizer + bigram query path is timed.
+TextQuery _syntheticZhQuery(math.Random rng) {
+  final short = rng.nextDouble() < 0.70;
+  final wordCount = short ? 1 + rng.nextInt(2) : 3 + rng.nextInt(3);
+  final words = <String>[];
+  while (words.length < wordCount) {
+    final w = _zhLexicon[_zipfIndex(rng)];
+    if (!words.contains(w)) words.add(w);
+  }
+  return TextQuery.text(words.join(' '));
 }
 
 class _DocTier {

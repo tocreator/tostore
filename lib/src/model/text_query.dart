@@ -29,9 +29,9 @@ class TextTerm {
 ///
 /// Use [TextQuery.text] for raw text (the engine tokenizes it).
 /// Use [TextQuery.terms] or [TextQuery.termsWeighted] when terms are already
-/// split. Pre-tokenized terms are trimmed and ASCII-lowercased (`ToStore` →
-/// `tostore`) to match indexed casing without splitting compound terms or
-/// remapping fullwidth characters.
+/// split. Pre-tokenized terms are trimmed and normalized (Unicode case folding,
+/// fullwidth-to-halfwidth folding, and standard symbol normalization) so they
+/// match indexed forms without splitting compound tokens prematurely.
 class TextQuery {
   /// Raw text. Null when [weightedTerms] is set.
   final String? text;
@@ -50,8 +50,7 @@ class TextQuery {
 
   /// Pre-tokenized terms, each with weight 1.
   ///
-  /// Terms are trimmed and ASCII-lowercased to match indexed casing; repeated
-  /// terms add weight.
+  /// Terms are normalized to match indexed forms; repeated terms add weight.
   factory TextQuery.terms(List<String> terms) => TextQuery._(
         null,
         _normalize(terms.map((term) => TextTerm(term))),
@@ -59,27 +58,69 @@ class TextQuery {
 
   /// Pre-tokenized terms with explicit weights.
   ///
-  /// Terms are trimmed and ASCII-lowercased to match indexed casing; weights of
-  /// equivalent normalized terms are summed.
+  /// Terms are normalized to match indexed forms; weights of equivalent
+  /// normalized terms are summed.
   factory TextQuery.termsWeighted(List<TextTerm> terms) =>
       TextQuery._(null, _normalize(terms));
 
   /// Whether this query carries pre-tokenized terms.
   bool get isPreTokenized => weightedTerms != null;
 
-  /// Trims whitespace and folds ASCII uppercase characters to lowercase so
-  /// pre-tokenized terms match indexed casing without splitting compound terms.
+  /// Trims whitespace and applies universal case, fullwidth-to-halfwidth,
+  /// and punctuation-variant folding so pre-tokenized terms match indexed
+  /// forms without splitting compound terms.
   static String normalizeTerm(String term) {
     final String trimmed = term.trim();
     if (trimmed.isEmpty) return '';
     final int len = trimmed.length;
+    var needsTransform = false;
     for (int i = 0; i < len; i++) {
       final int cu = trimmed.codeUnitAt(i);
-      if (cu >= 0x41 && cu <= 0x5A) {
-        return trimmed.toLowerCase();
+      if ((cu >= 0x41 && cu <= 0x5A) || cu > 0x7F) {
+        needsTransform = true;
+        break;
       }
     }
-    return trimmed;
+    if (!needsTransform) return trimmed;
+
+    final buf = StringBuffer();
+    var hasNonAsciiLetter = false;
+    for (int i = 0; i < len; i++) {
+      final int cu = trimmed.codeUnitAt(i);
+      if (cu <= 0x7F) {
+        buf.writeCharCode(cu >= 0x41 && cu <= 0x5A ? (cu | 0x20) : cu);
+      } else if (cu >= 0xFF01 && cu <= 0xFF5E) {
+        final int half = cu - 0xFEE0;
+        buf.writeCharCode(half >= 0x41 && half <= 0x5A ? (half | 0x20) : half);
+      } else if (cu == 0xFFE5) {
+        buf.writeCharCode(0x00A5); // ￥ -> ¥
+      } else if (cu == 0xFFE1) {
+        buf.writeCharCode(0x00A3); // ￡ -> £
+      } else if (cu == 0x2018 || cu == 0x2019 || cu == 0x02BC) {
+        buf.writeCharCode(0x0027); // curly apostrophe -> '
+      } else if (cu == 0x2010 || cu == 0x2011) {
+        buf.writeCharCode(0x002D); // hyphen -> -
+      } else if (cu == 0x00D7) {
+        buf.writeCharCode(0x002A); // × -> *
+      } else if (cu == 0x2103) {
+        buf.write('°c'); // ℃ -> °c
+      } else if (cu == 0x2109) {
+        buf.write('°f'); // ℉ -> °f
+      } else if (cu == 0x066A) {
+        buf.writeCharCode(0x0025); // ٪ -> %
+      } else if (cu == 0x0130) {
+        buf.writeCharCode(0x0069); // Turkish İ -> i
+      } else if (cu == 0x03C2) {
+        buf.writeCharCode(0x03C3); // Greek final ς -> σ
+      } else if (cu == 0x00AD) {
+        continue; // soft hyphen
+      } else {
+        buf.writeCharCode(cu);
+        hasNonAsciiLetter = true;
+      }
+    }
+    final String folded = buf.toString();
+    return hasNonAsciiLetter ? folded.toLowerCase() : folded;
   }
 
   static Map<String, double> _normalize(Iterable<TextTerm> terms) {

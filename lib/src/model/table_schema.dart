@@ -1318,6 +1318,19 @@ class TableSchema {
       }
     }
 
+    if (index.textConfig != null && index.type != IndexType.text) {
+      throw DbException([
+        SchemaValidationStatus(
+          type: ResultType.devInvalidSchemaIndexType,
+          message:
+              'Index "${index.actualIndexName}" in table "$name" specifies textConfig, which is only valid for IndexType.text (got ${index.type.name}).',
+          tableName: name,
+          field: index.fields.join(','),
+          wrongValue: index.type.name,
+        )
+      ]);
+    }
+
     return true;
   }
 
@@ -1985,6 +1998,14 @@ class TableSchema {
     buffer.addByte(sortedIndexFields.length);
     for (final fieldName in sortedIndexFields) {
       _addStringToBuffer(buffer, fieldName);
+    }
+    // Only fold non-default textConfig into the hash so existing schemas with
+    // omitted/default textConfig preserve their exact historical schema hash.
+    final textCfg = index.textConfig;
+    if (textCfg != null && textCfg != TextIndexConfig.defaultConfig) {
+      buffer.addByte(0x74); // 't' marker
+      buffer.addByte(
+          (textCfg.emitCjkUnigrams ? 1 : 0) | (textCfg.foldDiacritics ? 2 : 0));
     }
   }
 
@@ -2850,6 +2871,13 @@ class IndexSchema {
   /// silent default at schema open time.
   final VectorIndexConfig? vectorConfig;
 
+  /// Optional text index configuration for [IndexType.text].
+  ///
+  /// When omitted (`null`), the engine uses [TextIndexConfig.defaultConfig].
+  /// Updating [textConfig] takes effect on subsequent writes and queries
+  /// without forcing a full-table index rebuild.
+  final TextIndexConfig? textConfig;
+
   /// Stable unique identifier (immutable across renames).
   final IndexUid indexUid;
 
@@ -2859,6 +2887,7 @@ class IndexSchema {
     this.unique = false,
     this.type = IndexType.btree,
     this.vectorConfig,
+    this.textConfig,
   }) : indexUid = IndexUid.empty;
 
   const IndexSchema._internal({
@@ -2867,6 +2896,7 @@ class IndexSchema {
     required this.unique,
     required this.type,
     this.vectorConfig,
+    this.textConfig,
     this.indexUid = IndexUid.empty,
   });
 
@@ -2877,6 +2907,7 @@ class IndexSchema {
     bool unique = false,
     IndexType type = IndexType.btree,
     VectorIndexConfig? vectorConfig,
+    TextIndexConfig? textConfig,
     IndexUid indexUid = IndexUid.empty,
   }) {
     return IndexSchema._internal(
@@ -2885,6 +2916,7 @@ class IndexSchema {
       unique: unique,
       type: type,
       vectorConfig: vectorConfig,
+      textConfig: textConfig,
       indexUid: indexUid,
     );
   }
@@ -2929,12 +2961,19 @@ class IndexSchema {
           json['vectorConfig'] as Map<String, dynamic>);
     }
 
+    TextIndexConfig? textConfig;
+    if (indexType == IndexType.text && json['textConfig'] != null) {
+      textConfig =
+          TextIndexConfig.fromJson(json['textConfig'] as Map<String, dynamic>);
+    }
+
     return IndexSchema._internal(
       indexName: json['indexName'] as String?,
       fields: (json['fields'] as List).cast<String>(),
       unique: json['unique'] as bool? ?? false,
       type: indexType,
       vectorConfig: vectorConfig,
+      textConfig: textConfig,
       indexUid:
           IndexUid.tryParse(json['indexUid'] as String?) ?? IndexUid.empty,
     );
@@ -2947,6 +2986,7 @@ class IndexSchema {
       'unique': unique,
       'type': type.toString().split('.').last,
       if (vectorConfig != null) 'vectorConfig': vectorConfig!.toJson(),
+      if (textConfig != null) 'textConfig': textConfig!.toJson(),
       if (indexUid.isNotEmpty) 'indexUid': indexUid,
     };
   }
@@ -2957,6 +2997,7 @@ class IndexSchema {
     bool? unique,
     IndexType? type,
     VectorIndexConfig? vectorConfig,
+    TextIndexConfig? textConfig,
     IndexUid? indexUid,
   }) {
     return IndexSchema._internal(
@@ -2965,6 +3006,7 @@ class IndexSchema {
       unique: unique ?? this.unique,
       type: type ?? this.type,
       vectorConfig: vectorConfig ?? this.vectorConfig,
+      textConfig: textConfig ?? this.textConfig,
       indexUid: indexUid ?? this.indexUid,
     );
   }
@@ -4162,6 +4204,75 @@ class VectorIndexConfig {
 
   @override
   int get hashCode => Object.hash(indexType, distanceMetric);
+}
+
+/// Optional configuration for an [IndexType.text] index.
+///
+/// All options default to high-throughput universal settings. Updating
+/// [TextIndexConfig] takes effect on subsequent writes and queries without
+/// forcing an automatic full-table index rebuild.
+class TextIndexConfig {
+  /// Default configuration applied when [IndexSchema.textConfig] is omitted.
+  static const TextIndexConfig defaultConfig = TextIndexConfig();
+
+  /// Whether to emit single-character unigrams inside multi-character CJK and
+  /// Hangul runs.
+  ///
+  /// Defaults to `false` (overlapping bigrams only; isolated single characters
+  /// are always preserved) for higher ingest throughput, smaller index size,
+  /// and lower noise. Set `true` only when single-character substring recall
+  /// (such as surname lookup) is required.
+  final bool emitCjkUnigrams;
+
+  /// Whether to fold Latin diacritics/accents (e.g. `café` → `cafe`).
+  ///
+  /// Defaults to `false` to preserve accent/tone distinctions (e.g. Vietnamese).
+  /// Fullwidth-to-halfwidth folding, halfwidth katakana folding, Hangul NFD
+  /// composition, Arabic tashkeel/tatweel normalization, and Unicode case
+  /// folding are always enabled.
+  final bool foldDiacritics;
+
+  const TextIndexConfig({
+    this.emitCjkUnigrams = false,
+    this.foldDiacritics = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'emitCjkUnigrams': emitCjkUnigrams,
+        'foldDiacritics': foldDiacritics,
+      };
+
+  factory TextIndexConfig.fromJson(Map<String, dynamic> json) {
+    return TextIndexConfig(
+      emitCjkUnigrams: json['emitCjkUnigrams'] as bool? ?? false,
+      foldDiacritics: json['foldDiacritics'] as bool? ?? false,
+    );
+  }
+
+  TextIndexConfig copyWith({
+    bool? emitCjkUnigrams,
+    bool? foldDiacritics,
+  }) {
+    return TextIndexConfig(
+      emitCjkUnigrams: emitCjkUnigrams ?? this.emitCjkUnigrams,
+      foldDiacritics: foldDiacritics ?? this.foldDiacritics,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! TextIndexConfig) return false;
+    return other.emitCjkUnigrams == emitCjkUnigrams &&
+        other.foldDiacritics == foldDiacritics;
+  }
+
+  @override
+  int get hashCode => Object.hash(emitCjkUnigrams, foldDiacritics);
+
+  @override
+  String toString() =>
+      'TextIndexConfig(emitCjkUnigrams: $emitCjkUnigrams, foldDiacritics: $foldDiacritics)';
 }
 
 enum ForeignKeyCascadeAction {

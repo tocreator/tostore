@@ -17,7 +17,7 @@ source_apis:
   - TextQuery
   - TextTerm
   - TextMatchOperator
-  - TextSearchMode
+  - TextIndexConfig
   - VectorFieldConfig
   - VectorIndexConfig
   - ReadConsistency
@@ -30,7 +30,7 @@ status: complete
 
 ## Purpose
 
-Store dense embeddings, neural sparse vectors, and text; build `IndexType.vector` / `text` / `sparse` indexes; run lexical text, dense ANN, and neural sparse retrieval; fuse channels (and structured predicates) on one query chain.
+Store dense embeddings, neural sparse vectors, and text; build `IndexType.vector` / `text` / `sparse` indexes; run BM25 full-text search, dense vector search (approximate nearest-neighbor similarity search), and neural sparse retrieval; fuse channels (`weightedScore` / Reciprocal Rank Fusion, RRF) and structured predicates on one query chain for hybrid search, LLM RAG, agent memory, and local knowledge base workflows.
 
 ## Schema
 
@@ -66,8 +66,18 @@ IndexSchema(
 ```dart
 FieldSchema(name: 'content', type: DataType.text, nullable: false)
 
-IndexSchema(fields: ['content'], type: IndexType.text)
+IndexSchema(
+  fields: ['content'],
+  type: IndexType.text,
+  // Optional; omit for default multilingual text indexing.
+  textConfig: const TextIndexConfig(
+    emitCjkUnigrams: false, // set true only when single-character CJK substring matching is needed
+    foldDiacritics: false,  // set true to fold Latin accents (e.g. café -> cafe)
+  ),
+)
 ```
+
+Updating `textConfig` takes effect on subsequent writes and queries without rebuilding existing index data.
 
 ### Neural sparse field + index
 
@@ -233,7 +243,7 @@ Larger depth typically raises both recall and latency. Prefer the anchors above;
 
 ## Text and neural sparse retrieval
 
-Text and sparse channels share one Top-K ranking path. `TextMatchOperator.or` keeps documents that match any query term. `TextMatchOperator.and` keeps documents that match every positive-weight term, then ranks by relevance. If a required term is missing from the index, the text channel is empty. Phrase matching is not supported. Sparse retrieval stays disjunctive (OR).
+Text and sparse channels share one Top-K ranking path. `TextMatchOperator.or` keeps documents that match any query term. `TextMatchOperator.and` keeps documents that match every positive-weight term, then ranks by relevance. If a required term is missing from the index, the text channel is empty. Sparse retrieval stays disjunctive (OR).
 
 | Channel | Chain | Index | Field type | Query value |
 | :--- | :--- | :--- | :--- | :--- |
@@ -260,10 +270,16 @@ QueryBuilder orMatchSparse(...); // same params, OR branch
 ```
 
 ```dart
-// Lexical text only
+// Lexical text only (free-text)
 await db.query('documents')
   .select(['id'])
   .matchText('content', TextQuery.text('distributed kernel storage'))
+  .limit(5);
+
+// Exact term & compound matching
+await db.query('documents')
+  .select(['id'])
+  .matchText('content', TextQuery.terms(['ToStore-v3.6.5', 'C++']))
   .limit(5);
 
 // Neural sparse only
@@ -284,4 +300,4 @@ final results = await db.query('documents')
   .limit(10);
 ```
 
-`TextQuery.text(String)` — raw query text; the engine tokenizes it. `TextQuery.terms(List<String>)` — caller-supplied terms, each weight 1; repeated strings add weight. `TextQuery.termsWeighted(List<TextTerm>)` — caller-supplied terms with explicit `weight` on each `TextTerm`; weights of the same term are summed; non-positive weights are dropped. Pre-tokenized Latin terms are trimmed and lowercased to match the indexed form, so `Kernel` matches `kernel` and equivalent variants sum their weights. `matchText` / `matchSparse` / `matchVector` on the same chain is multi-way fusion (default `weightedScore`). Opt into rank-only fusion with `.fusionMethod(RetrievalFusionMethod.rrf)`. A structured `where*` on that chain is a filter over the recalled records. Text and sparse writes are immediately searchable before flush; dense vector visibility follows `ReadConsistency` (see above). `limit` is topK. Scores are in `retrieval.entries`, aligned with `data` (see scoring tables above).
+Built-in multilingual full-text indexing covers whitespace-delimited scripts, CJK/Kana/Hangul, and spaceless Southeast Asian scripts—no external tokenizers or dictionaries required. Use `TextQuery.text(String)` for **free-text search** (e.g. user search boxes): the engine auto-tokenizes the query and matches across tokens via `operator` (`or` default / `and`), handling case/fullwidth normalization and common technical or business expressions (`C++`, `C#`, `.NET`, `ToStore-v3.6.5`, `alice@example.com`, `AT&T`, `100%`, `$100`, `1920*1080`, `37°C`). Use `TextQuery.terms(List<String>)` (weight 1 each) or `TextQuery.termsWeighted(List<TextTerm>)` (explicit `weight` per `TextTerm`; non-positive weights dropped; duplicate normalized entries summed) for **exact unit & weighted matching**: each entry is treated as an indivisible match unit (all parts of that entry must match together; ideal for exact keywords, symbols, versions, and identifiers like `C++`, `.NET`, `ToStore-v3.6.5`, `alice@example.com`), and multiple entries combine via `operator` (`or` / `and`). `matchText` / `matchSparse` / `matchVector` on the same chain is multi-way fusion (default `weightedScore`). Opt into rank-only fusion with `.fusionMethod(RetrievalFusionMethod.rrf)`. A structured `where*` on that chain is a filter over the recalled records. Text and sparse writes are immediately searchable before flush; dense vector visibility follows `ReadConsistency` (see above). `limit` is topK. Scores are in `retrieval.entries`, aligned with `data` (see scoring tables above).

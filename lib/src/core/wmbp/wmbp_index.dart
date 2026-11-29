@@ -14,6 +14,29 @@ import 'wmbp_window.dart';
 
 /// In-memory WMBP corpus: pending read cache plus sealed tri-state windows.
 class WmbpCorpus implements WmbpPostingSource {
+  TextIndexConfig _textConfig;
+
+  WmbpCorpus({TextIndexConfig? textConfig})
+      : _textConfig = textConfig ?? TextIndexConfig.defaultConfig;
+
+  /// Active text tokenization configuration for writes and query compilation.
+  TextIndexConfig get textConfig => _textConfig;
+
+  /// Updates [textConfig] in place for subsequent writes and queries without
+  /// requiring a full-table index rebuild.
+  void updateTextConfig(TextIndexConfig? config) {
+    final effective = config ?? TextIndexConfig.defaultConfig;
+    if (_textConfig == effective) return;
+    _textConfig = effective;
+    _queryPlanCache.clear();
+    // Clear cached rawValue on unsealed local overlays so an explicit update
+    // with the same text re-tokenizes under the new config instead of being
+    // skipped as unchanged.
+    for (final doc in _pending.values) {
+      doc.rawValue = null;
+    }
+  }
+
   int _nextDocId = 0;
   int _activeDocs = 0;
 
@@ -26,6 +49,19 @@ class WmbpCorpus implements WmbpPostingSource {
   /// Bounded overlay for sealed-resolved names (avoids reminting after cache miss).
   final Map<String, int> _hotTermIds = <String, int>{};
   static const int _hotTermCap = 65536;
+
+  /// Packed `(cu1 << 16) | cu2 -> termId` cache for BMP CJK bigrams so repeat
+  /// bigrams skip `String.substring` allocation and String hashing on writes.
+  final Map<int, int> _cjkBigramTermIds = <int, int>{};
+  static const int _cjkBigramCacheCap = 131072;
+  final Uint16List _bigramPairBuf = Uint16List(2);
+
+  /// Dense local DF counters for `termId < _denseDfMaxCap` (1-cycle array
+  /// inc/dec on writes without allocating `_TermChain` objects or Map lookups).
+  static const int _denseDfMaxCap = 1 << 20;
+  Int32List _denseDf = Int32List(1024);
+  bool _hasDenseDf = false;
+
   int _nextTermId = 1;
   final Map<String, int> _pkToDoc = <String, int>{};
   final Map<String, int> _pkSig = <String, int>{};
@@ -49,7 +85,6 @@ class WmbpCorpus implements WmbpPostingSource {
   /// Cold-rev DML deactivations deferred until commit (zero await on DML path).
   final Map<String, WalPointer?> _pendingDeactivatePks =
       <String, WalPointer?>{};
-  final Map<String, int> _countsBuffer = <String, int>{};
   final Set<String> _missingTerms = <String>{};
   final Map<Object, ({List<WmbpQueryTerm> terms, int missing})>
       _queryPlanCache = <Object, ({List<WmbpQueryTerm> terms, int missing})>{};
@@ -85,7 +120,9 @@ class WmbpCorpus implements WmbpPostingSource {
       _docs.length * 512 +
       _terms.length * 48 +
       _pkToDoc.length * 64 +
-      _masks.length * WmbpConstants.activeMaskBytes;
+      _masks.length * WmbpConstants.activeMaskBytes +
+      _denseDf.lengthInBytes +
+      _cjkBigramTermIds.length * 48;
 
   bool get prefersPagedSearch => _sealed != null;
 
@@ -93,6 +130,7 @@ class WmbpCorpus implements WmbpPostingSource {
 
   void attachSealed(WmbpSealedView view) {
     _sealed = view;
+    _cjkBigramTermIds.clear();
     if (view.nextDocId > _nextDocId) _nextDocId = view.nextDocId;
     if (view.nextTermId > _nextTermId) _nextTermId = view.nextTermId;
   }
@@ -160,8 +198,7 @@ class WmbpCorpus implements WmbpPostingSource {
     final int stamp = _docHashStamp;
     var docTermCount = 0;
 
-    void addTerm(String key) {
-      final int id = _termId(key);
+    void addTermId(int id) {
       // Grow before insert so unique-term count never fills the table
       // (linear probing would otherwise spin forever).
       if (docTermCount >= (_docHashCap * 3) ~/ 4) {
@@ -195,27 +232,74 @@ class WmbpCorpus implements WmbpPostingSource {
       slots[docTermCount++] = slot;
     }
 
-    WmbpTokenizer.scanTokens(text, addTerm);
+    void addTerm(String key) {
+      addTermId(_termId(key));
+    }
+
+    void addBmpBigram(int cu1, int cu2) {
+      // Exact non-negative 32-bit key on both Dart VM and Web (dart2js).
+      final int packed = cu1 * 65536 + cu2;
+      int? id = _cjkBigramTermIds[packed];
+      if (id == null) {
+        _bigramPairBuf[0] = cu1;
+        _bigramPairBuf[1] = cu2;
+        id = _termId(String.fromCharCodes(_bigramPairBuf));
+        if (_cjkBigramTermIds.length < _cjkBigramCacheCap) {
+          _cjkBigramTermIds[packed] = id;
+        }
+      }
+      addTermId(id);
+    }
+
+    final int docLen = WmbpTokenizer.scanTokens(
+      text,
+      addTerm,
+      onBmpBigram: _textConfig.emitCjkUnigrams ? null : addBmpBigram,
+      emitCjkUnigrams: _textConfig.emitCjkUnigrams,
+      foldDiacritics: _textConfig.foldDiacritics,
+    );
 
     if (docTermCount == 0) {
       remove(primaryKey);
       return;
     }
 
-    final impacts = <int, int>{};
+    final docTermIds = Int32List(docTermCount);
+    final docQ8s = Uint8List(docTermCount);
+    var outCount = 0;
     var sig = 0;
     final termIds = _docHashTermIds;
     final tfs = _docHashTfs;
     final slots = _docHashSlots;
+    final double k1Norm = WmbpScore.bm25K1Norm(docLen);
+    final int q1 = WmbpScore.quantizeTermFrequencyWithNorm(1, k1Norm);
     for (int t = 0; t < docTermCount; t++) {
       final int slot = slots[t];
       final int id = termIds[slot];
-      final int q = WmbpScore.quantizeTermFrequency(tfs[slot]);
+      final int tf = tfs[slot];
+      final int q =
+          tf == 1 ? q1 : WmbpScore.quantizeTermFrequencyWithNorm(tf, k1Norm);
       if (q <= 0) continue;
-      impacts[id] = q;
+      docTermIds[outCount] = id;
+      docQ8s[outCount] = q;
+      outCount++;
       sig = (sig * 31 + id * 101 + q) & 0x7FFFFFFF;
     }
-    _upsertWithSig(primaryKey, impacts, sig, rawValue: text);
+    if (outCount == 0) {
+      remove(primaryKey);
+      return;
+    }
+    _upsertCompact(
+      primaryKey,
+      outCount == docTermCount
+          ? docTermIds
+          : Int32List.sublistView(docTermIds, 0, outCount),
+      outCount == docTermCount
+          ? docQ8s
+          : Uint8List.sublistView(docQ8s, 0, outCount),
+      sig,
+      rawValue: text,
+    );
   }
 
   void upsertWeightedTerms(String primaryKey, Map<String, double> terms) {
@@ -271,7 +355,7 @@ class WmbpCorpus implements WmbpPostingSource {
     final doc = _docs.remove(docId);
     _pending.remove(docId);
     if (doc == null) return;
-    _subDf(doc.impacts);
+    _subDfDoc(doc);
     _decWindowDocCount(WmbpConstants.windowIdOf(docId));
     if (doc.sealed) {
       _setActiveBit(docId, false);
@@ -704,53 +788,21 @@ class WmbpCorpus implements WmbpPostingSource {
       TextQuery query) {
     final cachedPlan = _queryPlanCache[query];
     if (cachedPlan != null) return cachedPlan;
-    final weights = <int, int>{};
-    var missing = 0;
-    if (query.weightedTerms != null) {
-      final slots = _preTokenizedSlots(query.weightedTerms!);
-      // Sync path: any cold name miss aborts (return null).
-      for (final slot in slots) {
-        if (_missingTerms.contains(slot.term)) continue;
-        if (_resolvedTermIdSync(slot.term) == null) return null;
-      }
-      final resolved = _resolvePreTokenizedSlots(
-        slots,
-        _resolvedTermIdSync,
-        isKnownMissing: _missingTerms.contains,
-      );
-      final compiled = (
-        terms: resolved.terms,
-        missing: resolved.missingExtra,
-      );
-      _storeQueryPlan(query, compiled);
-      return compiled;
-    } else {
-      _countsBuffer.clear();
-      WmbpTokenizer.tokenizeCounts(query.text ?? '', _countsBuffer);
-      final bool hasCjkBigram = _countsHaveCjkBigram(_countsBuffer.keys);
-      for (final entry in _countsBuffer.entries) {
-        final String term = entry.key;
-        final int milli = _engineTextTokenMilli(
-          term,
-          entry.value,
-          hasCjkBigram: hasCjkBigram,
-        );
-        if (milli <= 0) continue;
-        if (_missingTerms.contains(term)) {
-          missing++;
-          continue;
-        }
-        final int? id = _resolvedTermIdSync(term);
-        if (id == null) return null;
-        weights[id] = milli;
-      }
+    final slots = _querySlots(query);
+    // Sync path: any cold name miss (including optional boosts not yet known
+    // missing) aborts to async paged lookup so cold dictionary pages are read.
+    for (final slot in slots) {
+      if (_missingTerms.contains(slot.term)) continue;
+      if (_resolvedTermIdSync(slot.term) == null) return null;
     }
+    final resolved = _resolveQuerySlots(
+      slots,
+      _resolvedTermIdSync,
+      isKnownMissing: _missingTerms.contains,
+    );
     final compiled = (
-      terms: [
-        for (final entry in weights.entries)
-          WmbpQueryTerm(termId: entry.key, weightMilli: entry.value),
-      ],
-      missing: missing,
+      terms: resolved.terms,
+      missing: resolved.missingExtra,
     );
     _storeQueryPlan(query, compiled);
     return compiled;
@@ -887,145 +939,367 @@ class WmbpCorpus implements WmbpPostingSource {
     );
   }
 
+  static const double _compoundExactBoostFactor = 2.5;
+  static const double _compoundTier1BoostFactor = 1.5;
+
   ({List<WmbpQueryTerm> terms, int missing}) _compileText(TextQuery query) {
-    final weights = <int, int>{};
-    var missing = 0;
-    if (query.weightedTerms != null) {
-      final resolved = _resolvePreTokenizedSlots(
-        _preTokenizedSlots(query.weightedTerms!),
-        _resolvedTermIdSync,
-        isKnownMissing: (_) => false,
-      );
-      return (
-        terms: resolved.terms,
-        missing: missing + resolved.missingExtra,
-      );
-    } else {
-      final counts = <String, int>{};
-      WmbpTokenizer.tokenizeCounts(query.text ?? '', counts);
-      final bool hasCjkBigram = _countsHaveCjkBigram(counts.keys);
-      for (final entry in counts.entries) {
-        final int milli = _engineTextTokenMilli(
-          entry.key,
-          entry.value,
-          hasCjkBigram: hasCjkBigram,
-        );
-        if (milli <= 0) continue;
-        final int? id = _resolvedTermIdSync(entry.key);
-        if (id == null) {
-          missing++;
-          continue;
-        }
-        weights[id] = milli;
-      }
-    }
+    final slots = _querySlots(query);
+    final resolved = _resolveQuerySlots(
+      slots,
+      _resolvedTermIdSync,
+      isKnownMissing: (_) => false,
+    );
     return (
-      terms: [
-        for (final entry in weights.entries)
-          WmbpQueryTerm(termId: entry.key, weightMilli: entry.value),
-      ],
-      missing: missing,
+      terms: resolved.terms,
+      missing: resolved.missingExtra,
     );
   }
 
   /// Query-compile weight for [TextQuery.text] tokens (scan path untouched).
-  static int _engineTextTokenMilli(
+  int _engineTextTokenMilli(
     String term,
     int tf, {
     required bool hasCjkBigram,
+    required bool isCjkUnigram,
   }) {
     return WmbpScore.applyCjkUnigramQueryScale(
       WmbpScore.weightMilli(tf),
-      isCjkUnigram: WmbpTokenizer.isCjkUnigram(term),
+      isCjkUnigram: isCjkUnigram,
       queryHasCjkBigram: hasCjkBigram,
+      emitCjkUnigrams: _textConfig.emitCjkUnigrams,
     );
   }
 
-  /// Compiles pre-tokenized caller weights into (term, milli, groupId) slots.
-  ///
-  /// Pure CJK runs of length `>= 3` expand to overlapping bigrams only (no
-  /// automatic unigrams). Multiple bigrams from one caller term share a
-  /// positive [groupId] (AND within the group). Short CJK / Latin stay
-  /// ungrouped (`groupId == 0`).
-  static List<({String term, int milli, int groupId})> _preTokenizedSlots(
-    Map<String, double> weightedTerms,
+  /// Compiles either raw [TextQuery.text] or pre-tokenized [TextQuery.terms]
+  /// into unified `(term, milli, groupId, optional)` query slots.
+  List<({String term, int milli, int groupId, bool optional})> _querySlots(
+    TextQuery query,
   ) {
-    final out = <({String term, int milli, int groupId})>[];
-    final local = <String, int>{};
+    if (query.weightedTerms != null) {
+      return _buildPreTokenizedSlots(query.weightedTerms!);
+    }
+    return _buildRawTextSlots(query.text ?? '');
+  }
+
+  List<({String term, int milli, int groupId, bool optional})>
+      _buildRawTextSlots(String rawText) {
+    final units = WmbpTokenizer.analyzeQuery(
+      rawText,
+      emitCjkUnigrams: _textConfig.emitCjkUnigrams,
+      foldDiacritics: _textConfig.foldDiacritics,
+    );
+    if (units.isEmpty) {
+      return const <({String term, int milli, int groupId, bool optional})>[];
+    }
+
+    var hasCjkBigram = false;
+    for (final u in units) {
+      if (u.isCjkBigram) {
+        hasCjkBigram = true;
+        break;
+      }
+    }
+
+    final plainCounts = <String, int>{};
+    final plainIsUnigram = <String, bool>{};
+    final compounds = <WmbpQueryUnit>[];
+    final compoundCounts = <int>[];
+    final compoundKeyToIdx = <String, int>{};
+
+    for (final u in units) {
+      if (u.kind == WmbpQueryUnitKind.compound) {
+        final String key = u.exact ?? u.parts.join('\u0000');
+        final int? existing = compoundKeyToIdx[key];
+        if (existing != null) {
+          compoundCounts[existing]++;
+        } else {
+          compoundKeyToIdx[key] = compounds.length;
+          compounds.add(u);
+          compoundCounts.add(1);
+        }
+        continue;
+      }
+      final String? token = u.exact;
+      if (token == null || token.isEmpty) continue;
+      plainCounts[token] = (plainCounts[token] ?? 0) + 1;
+      if (u.isCjkUnigram) {
+        plainIsUnigram[token] = true;
+      }
+    }
+
+    final out = <({String term, int milli, int groupId, bool optional})>[];
+    for (final entry in plainCounts.entries) {
+      final int milli = _engineTextTokenMilli(
+        entry.key,
+        entry.value,
+        hasCjkBigram: hasCjkBigram,
+        isCjkUnigram: plainIsUnigram[entry.key] == true,
+      );
+      if (milli <= 0) continue;
+      out.add((term: entry.key, milli: milli, groupId: 0, optional: false));
+    }
+
     var nextGroupId = 1;
-    for (final entry in weightedTerms.entries) {
-      final double weight = entry.value;
-      if (weight <= 0) continue;
-      final String term = WmbpTokenizer.normalizeTerm(entry.key);
-      if (term.isEmpty) continue;
-      if (WmbpTokenizer.isLongPureCjk(term)) {
-        local.clear();
-        WmbpTokenizer.addOverlappingCjkBigrams(term, local);
-        if (local.isEmpty) continue;
-        // Build members first, then assign groupId from survivors so a
-        // milli<=0 skip cannot shrink an AND-group unnoticed.
-        final members = <({String term, int milli})>[];
-        for (final gram in local.entries) {
-          final int milli = WmbpScore.weightMilli(weight * gram.value);
-          if (milli <= 0) continue;
-          members.add((term: gram.key, milli: milli));
+    for (int c = 0; c < compounds.length; c++) {
+      final unit = compounds[c];
+      final int count = compoundCounts[c];
+      final partCounts = <String, int>{};
+      for (final p in unit.parts) {
+        if (p.isEmpty) continue;
+        partCounts[p] = (partCounts[p] ?? 0) + 1;
+      }
+      if (partCounts.isEmpty) {
+        final exact = unit.exact;
+        if (exact != null && exact.isNotEmpty) {
+          final int milli = WmbpScore.weightMilli(count);
+          if (milli > 0) {
+            out.add((term: exact, milli: milli, groupId: 0, optional: false));
+          }
         }
-        if (members.isEmpty) continue;
-        final int groupId = members.length >= 2 ? nextGroupId++ : 0;
-        for (final m in members) {
-          out.add((term: m.term, milli: m.milli, groupId: groupId));
+        continue;
+      }
+
+      final optBoosts = <String, double>{};
+      final String? exact = unit.exact;
+      if (exact != null && exact.isNotEmpty && !partCounts.containsKey(exact)) {
+        optBoosts[exact] = _compoundExactBoostFactor;
+      }
+      for (final t1 in unit.tier1Boosts) {
+        if (t1.isEmpty || partCounts.containsKey(t1)) continue;
+        final double prev = optBoosts[t1] ?? 0.0;
+        if (_compoundTier1BoostFactor > prev) {
+          optBoosts[t1] = _compoundTier1BoostFactor;
         }
-      } else {
-        final int milli = WmbpScore.weightMilli(weight);
+      }
+
+      final reqMembers = <({String term, int milli})>[];
+      for (final entry in partCounts.entries) {
+        final int milli = WmbpScore.weightMilli(count * entry.value);
+        if (milli > 0) {
+          reqMembers.add((term: entry.key, milli: milli));
+        }
+      }
+      if (reqMembers.isEmpty) continue;
+
+      final int groupId =
+          (reqMembers.length >= 2 || optBoosts.isNotEmpty) ? nextGroupId++ : 0;
+      for (final m in reqMembers) {
+        out.add((
+          term: m.term,
+          milli: m.milli,
+          groupId: groupId,
+          optional: false,
+        ));
+      }
+      for (final b in optBoosts.entries) {
+        final int milli = WmbpScore.weightMilli(count * b.value);
         if (milli <= 0) continue;
-        out.add((term: term, milli: milli, groupId: 0));
+        out.add((
+          term: b.key,
+          milli: milli,
+          groupId: groupId,
+          optional: true,
+        ));
       }
     }
     return out;
   }
 
-  /// Resolves pre-tokenized slots; incomplete AND-groups (missing members)
-  /// are dropped and counted in [missing] so AND queries can fail closed.
-  static ({List<WmbpQueryTerm> terms, int missingExtra})
-      _resolvePreTokenizedSlots(
-    List<({String term, int milli, int groupId})> slots,
+  /// Compiles pre-tokenized caller weights into `(term, milli, groupId, optional)`
+  /// slots.
+  ///
+  /// Single atomic terms (plain words, 1-2 char CJK, or symbol-distinguished
+  /// atoms like `C++`, `C#`, `.NET`, `100%`, `$100`) map to a direct ungrouped
+  /// lookup. Compound and mixed/long strings (e.g. `ToStore-v3.6.5`,
+  /// `Jean-Luc`, long URLs) compile into an
+  /// AND-group over their required constituents plus optional high-weight
+  /// boosts for exact compound forms.
+  @pragma('vm:prefer-inline')
+  static bool _isSimpleLowerAsciiWord(String s) {
+    final int len = s.length;
+    if (len == 0 || len > WmbpTokenizer.maxWordLength) return false;
+    for (int i = 0; i < len; i++) {
+      final int cu = s.codeUnitAt(i);
+      if ((cu >= 0x61 && cu <= 0x7A) ||
+          (cu >= 0x30 && cu <= 0x39) ||
+          cu == 0x5F) {
+        continue;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  List<({String term, int milli, int groupId, bool optional})>
+      _buildPreTokenizedSlots(Map<String, double> weightedTerms) {
+    final out = <({String term, int milli, int groupId, bool optional})>[];
+    var nextGroupId = 1;
+    for (final entry in weightedTerms.entries) {
+      final double weight = entry.value;
+      if (weight <= 0) continue;
+      // Zero-alloc fast path for already-normalized plain lowercase ASCII terms.
+      if (_isSimpleLowerAsciiWord(entry.key)) {
+        final int milli = WmbpScore.weightMilli(weight);
+        if (milli > 0) {
+          out.add((term: entry.key, milli: milli, groupId: 0, optional: false));
+        }
+        continue;
+      }
+      final units = WmbpTokenizer.analyzeQuery(
+        entry.key,
+        emitCjkUnigrams: false,
+        foldDiacritics: _textConfig.foldDiacritics,
+      );
+      if (units.isEmpty) {
+        final String fallback = WmbpTokenizer.normalizeTerm(entry.key);
+        if (fallback.isEmpty) continue;
+        final int milli = WmbpScore.weightMilli(weight);
+        if (milli > 0) {
+          out.add((term: fallback, milli: milli, groupId: 0, optional: false));
+        }
+        continue;
+      }
+
+      if (units.length == 1 && units.first.kind != WmbpQueryUnitKind.compound) {
+        final String? token = units.first.exact;
+        if (token == null || token.isEmpty) continue;
+        final int milli = WmbpScore.weightMilli(weight);
+        if (milli > 0) {
+          out.add((term: token, milli: milli, groupId: 0, optional: false));
+        }
+        continue;
+      }
+
+      // Multi-unit or compound caller term: compile into one AND-group.
+      final reqCounts = <String, int>{};
+      final optBoosts = <String, double>{};
+      for (final u in units) {
+        if (u.kind == WmbpQueryUnitKind.compound) {
+          for (final p in u.parts) {
+            if (p.isEmpty) continue;
+            reqCounts[p] = (reqCounts[p] ?? 0) + 1;
+          }
+          final String? exact = u.exact;
+          if (exact != null && exact.isNotEmpty) {
+            final double prev = optBoosts[exact] ?? 0.0;
+            if (_compoundExactBoostFactor > prev) {
+              optBoosts[exact] = _compoundExactBoostFactor;
+            }
+          }
+          for (final t1 in u.tier1Boosts) {
+            if (t1.isEmpty) continue;
+            final double prev = optBoosts[t1] ?? 0.0;
+            if (_compoundTier1BoostFactor > prev) {
+              optBoosts[t1] = _compoundTier1BoostFactor;
+            }
+          }
+        } else {
+          final String? token = u.exact;
+          if (token == null || token.isEmpty) continue;
+          reqCounts[token] = (reqCounts[token] ?? 0) + 1;
+        }
+      }
+      // Never emit the same token as both required and optional inside one group.
+      for (final reqKey in reqCounts.keys) {
+        optBoosts.remove(reqKey);
+      }
+
+      final reqMembers = <({String term, int milli})>[];
+      for (final r in reqCounts.entries) {
+        final int milli = WmbpScore.weightMilli(weight * r.value);
+        if (milli > 0) {
+          reqMembers.add((term: r.key, milli: milli));
+        }
+      }
+      if (reqMembers.isEmpty) continue;
+
+      final int groupId =
+          (reqMembers.length >= 2 || optBoosts.isNotEmpty) ? nextGroupId++ : 0;
+      for (final m in reqMembers) {
+        out.add((
+          term: m.term,
+          milli: m.milli,
+          groupId: groupId,
+          optional: false,
+        ));
+      }
+      for (final b in optBoosts.entries) {
+        final int milli = WmbpScore.weightMilli(weight * b.value);
+        if (milli <= 0) continue;
+        out.add((
+          term: b.key,
+          milli: milli,
+          groupId: groupId,
+          optional: true,
+        ));
+      }
+    }
+    return out;
+  }
+
+  /// Resolves query slots; incomplete AND-groups (missing any required member)
+  /// are dropped and counted in [missingExtra] so AND queries fail closed.
+  /// Missing optional boosts are silently ignored without affecting [missingExtra].
+  static ({List<WmbpQueryTerm> terms, int missingExtra}) _resolveQuerySlots(
+    List<({String term, int milli, int groupId, bool optional})> slots,
     int? Function(String term) resolveId, {
     required bool Function(String term) isKnownMissing,
   }) {
-    final expected = <int, int>{};
+    Map<int, int>? expected;
     for (final slot in slots) {
-      if (slot.groupId != 0) {
-        expected[slot.groupId] = (expected[slot.groupId] ?? 0) + 1;
+      if (slot.groupId != 0 && !slot.optional) {
+        final map = expected ??= <int, int>{};
+        map[slot.groupId] = (map[slot.groupId] ?? 0) + 1;
       }
     }
     final resolved = <WmbpQueryTerm>[];
-    final got = <int, int>{};
+    Map<int, int>? ungroupedReqIdx;
+    Map<int, int>? got;
     var missingExtra = 0;
     for (final slot in slots) {
       if (isKnownMissing(slot.term)) {
-        missingExtra++;
+        if (!slot.optional) missingExtra++;
         continue;
       }
       final int? id = resolveId(slot.term);
       if (id == null) {
-        missingExtra++;
+        if (!slot.optional) missingExtra++;
         continue;
+      }
+      if (slot.groupId == 0 && !slot.optional) {
+        if (slots.length > 1) {
+          final map = ungroupedReqIdx ??= <int, int>{};
+          final int? existingIdx = map[id];
+          if (existingIdx != null) {
+            final prev = resolved[existingIdx];
+            resolved[existingIdx] = WmbpQueryTerm(
+              termId: id,
+              weightMilli: prev.weightMilli + slot.milli,
+              groupId: 0,
+              optional: false,
+            );
+            continue;
+          }
+          map[id] = resolved.length;
+        }
       }
       resolved.add(WmbpQueryTerm(
         termId: id,
         weightMilli: slot.milli,
         groupId: slot.groupId,
+        optional: slot.optional,
       ));
-      if (slot.groupId != 0) {
-        got[slot.groupId] = (got[slot.groupId] ?? 0) + 1;
+      if (slot.groupId != 0 && !slot.optional) {
+        final map = got ??= <int, int>{};
+        map[slot.groupId] = (map[slot.groupId] ?? 0) + 1;
       }
     }
-    if (expected.isEmpty) {
+    if (expected == null) {
       return (terms: resolved, missingExtra: missingExtra);
     }
     final dead = <int>{};
     for (final entry in expected.entries) {
-      if ((got[entry.key] ?? 0) != entry.value) {
+      if ((got?[entry.key] ?? 0) != entry.value) {
         dead.add(entry.key);
         missingExtra++;
       }
@@ -1042,13 +1316,6 @@ class WmbpCorpus implements WmbpPostingSource {
     );
   }
 
-  static bool _countsHaveCjkBigram(Iterable<String> terms) {
-    for (final term in terms) {
-      if (WmbpTokenizer.isCjkBigram(term)) return true;
-    }
-    return false;
-  }
-
   void _upsert(String primaryKey, Map<int, int> impacts, {Object? rawValue}) {
     _upsertWithSig(
       primaryKey,
@@ -1056,6 +1323,89 @@ class WmbpCorpus implements WmbpPostingSource {
       _signature(impacts),
       rawValue: rawValue,
     );
+  }
+
+  void _growDenseDf(int needed) {
+    var cap = _denseDf.length;
+    while (cap < needed && cap < _denseDfMaxCap) {
+      cap <<= 1;
+    }
+    if (cap > _denseDfMaxCap) cap = _denseDfMaxCap;
+    final next = Int32List(cap);
+    next.setRange(0, _denseDf.length, _denseDf);
+    _denseDf = next;
+  }
+
+  @pragma('vm:prefer-inline')
+  void _incDfId(int termId) {
+    if (termId >= 0 && termId < _denseDfMaxCap) {
+      if (termId >= _denseDf.length) _growDenseDf(termId + 1);
+      _denseDf[termId]++;
+      _hasDenseDf = true;
+      return;
+    }
+    final chain = _terms[termId] ?? (_terms[termId] = _TermChain());
+    chain.df++;
+  }
+
+  @pragma('vm:prefer-inline')
+  void _decDfId(int termId) {
+    if (termId >= 0 && termId < _denseDf.length) {
+      if (_denseDf[termId] > 0) _denseDf[termId]--;
+      return;
+    }
+    final chain = _terms[termId];
+    if (chain != null && chain.df > 0) chain.df--;
+  }
+
+  @pragma('vm:prefer-inline')
+  int _localDfOf(int termId) {
+    if (termId >= 0 && termId < _denseDf.length) {
+      return _denseDf[termId];
+    }
+    return _terms.isEmpty ? 0 : (_terms[termId]?.df ?? 0);
+  }
+
+  void _upsertCompact(
+    String primaryKey,
+    Int32List termIds,
+    Uint8List q8s,
+    int sig, {
+    Object? rawValue,
+  }) {
+    final oldDocId = _pkToDoc[primaryKey];
+    if (oldDocId != null) {
+      if (_pkSig[primaryKey] == sig) {
+        final existing = _docs[oldDocId];
+        if (existing != null &&
+            !existing.sealed &&
+            _rawValueEquals(existing.rawValue, rawValue)) {
+          return;
+        }
+      }
+      remove(primaryKey);
+    }
+    final int n = termIds.length;
+    if (n == 0) return;
+    if (_removedPks.isNotEmpty) _removedPks.remove(primaryKey);
+    final int docId = _nextDocId++;
+    final doc = _Doc.compact(
+      docId: docId,
+      primaryKey: primaryKey,
+      termIds: termIds,
+      q8s: q8s,
+      rawValue: rawValue,
+      sealed: false,
+    );
+    _docs[docId] = doc;
+    _pending[docId] = doc;
+    _pkToDoc[primaryKey] = docId;
+    _pkSig[primaryKey] = sig;
+    _incWindowDocCount(WmbpConstants.windowIdOf(docId));
+    for (int i = 0; i < n; i++) {
+      _incDfId(termIds[i]);
+    }
+    _activeDocs++;
   }
 
   void _upsertWithSig(
@@ -1082,7 +1432,7 @@ class WmbpCorpus implements WmbpPostingSource {
     // Keep cold-rev [_pendingDeactivatePks] until seal or search resolution so
     // the superseded sealed docId still gets retired with [removeLocal: false]
     // instead of remaining active when ActiveMask is warm.
-    _removedPks.remove(primaryKey);
+    if (_removedPks.isNotEmpty) _removedPks.remove(primaryKey);
     final int docId = _nextDocId++;
     final doc = _Doc(
       docId: docId,
@@ -1097,8 +1447,7 @@ class WmbpCorpus implements WmbpPostingSource {
     _pkSig[primaryKey] = sig;
     _incWindowDocCount(WmbpConstants.windowIdOf(docId));
     for (final termId in impacts.keys) {
-      final chain = _terms[termId] ?? (_terms[termId] = _TermChain());
-      chain.df++;
+      _incDfId(termId);
     }
     _activeDocs++;
   }
@@ -1159,32 +1508,39 @@ class WmbpCorpus implements WmbpPostingSource {
   }
 
   int _termId(String term) {
-    final int? existing = _localTermId(term);
-    if (existing != null) {
-      // Upsert racing an in-flight miss lookup can re-mark the term missing
-      // after we already assigned it; clear that on every hit.
-      _clearMissingTerm(term);
-      if (!_pendingTermIds.containsKey(term)) {
-        _rememberHot(term, existing);
-      }
-      return existing;
+    final int? pending = _pendingTermIds[term];
+    if (pending != null) {
+      if (_missingTerms.isNotEmpty) _clearMissingTerm(term);
+      return pending;
     }
-    // A prior miss may have cached an empty query plan; drop it when the term
-    // becomes real so later matchText does not keep returning no hits.
-    _clearMissingTerm(term);
-    // Never mint a parallel id for a name that already has a durable posting
-    // chain. Cold name/hot LRU misses at multi-million scale used to remint,
-    // then overwrite the dict entry on seal — after which only the updated
-    // (and later) docs remained searchable under that term.
+    final int? hot = _hotTermIds.isEmpty ? null : _hotTermIds[term];
+    if (hot != null) {
+      if (_missingTerms.isNotEmpty) _clearMissingTerm(term);
+      return hot;
+    }
     final sealed = _sealed;
     if (sealed != null) {
+      final int? cached = sealed.cachedName(term);
+      if (cached != null) {
+        if (_missingTerms.isNotEmpty) _clearMissingTerm(term);
+        _rememberHot(term, cached);
+        return cached;
+      }
+      // Never mint a parallel id for a name that already has a durable posting
+      // chain. Cold name/hot LRU misses at multi-million scale used to remint,
+      // then overwrite the dict entry on seal — after which only the updated
+      // (and later) docs remained searchable under that term.
       final int? durable = sealed.lookupNameSync(term);
       if (durable != null) {
+        if (_missingTerms.isNotEmpty) _clearMissingTerm(term);
         _rememberHot(term, durable);
         if (durable >= _nextTermId) _nextTermId = durable + 1;
         return durable;
       }
     }
+    // A prior miss may have cached an empty query plan; drop it when the term
+    // becomes real so later matchText does not keep returning no hits.
+    if (_missingTerms.isNotEmpty) _clearMissingTerm(term);
     final int id = _nextTermId++;
     _pendingTermIds[term] = id;
     _pendingTermNames[id] = term;
@@ -1262,24 +1618,52 @@ class WmbpCorpus implements WmbpPostingSource {
       }
     }
     for (final entry in resolved.entries) {
-      final fromChain = _terms.remove(entry.key);
+      final int fromId = entry.key;
+      final int toId = entry.value;
+      // Transfer dense local DF if present.
+      if (fromId >= 0 && fromId < _denseDf.length) {
+        final int moved = _denseDf[fromId];
+        if (moved > 0) {
+          _denseDf[fromId] = 0;
+          if (toId >= 0 && toId < _denseDfMaxCap) {
+            if (toId >= _denseDf.length) _growDenseDf(toId + 1);
+            _denseDf[toId] += moved;
+            _hasDenseDf = true;
+          } else {
+            final toChain = _terms.putIfAbsent(toId, _TermChain.new);
+            toChain.df += moved;
+          }
+        }
+      }
+      final fromChain = _terms.remove(fromId);
       if (fromChain == null) continue;
-      final toChain = _terms.putIfAbsent(entry.value, _TermChain.new);
-      toChain.df += fromChain.df;
+      if (fromChain.df > 0) {
+        if (toId >= 0 && toId < _denseDfMaxCap) {
+          if (toId >= _denseDf.length) _growDenseDf(toId + 1);
+          _denseDf[toId] += fromChain.df;
+          _hasDenseDf = true;
+        } else {
+          final toChain = _terms.putIfAbsent(toId, _TermChain.new);
+          toChain.df += fromChain.df;
+        }
+      }
       final fromWins = fromChain.windows;
       if (fromWins != null && fromWins.isNotEmpty) {
+        final toChain = _terms.putIfAbsent(toId, _TermChain.new);
         final dest = toChain.windows ??= <int, _WindowAcc>{};
         dest.addAll(fromWins);
         toChain.sortedWindowIds = null;
       }
       final fromChamp = fromChain.champion;
       if (fromChamp != null && fromChamp.isNotEmpty) {
+        final toChain = _terms.putIfAbsent(toId, _TermChain.new);
         final dest = toChain.champion ??= <WmbpChampionPosting>[];
         for (final p in fromChamp) {
           WmbpChampionPosting.pushOrdered(dest, p.docId, p.q8);
         }
       }
     }
+    _cjkBigramTermIds.clear();
     _queryPlanCache.clear();
   }
 
@@ -1317,6 +1701,13 @@ class WmbpCorpus implements WmbpPostingSource {
     if (ratio <= 0.0) return;
     // T0 — query/compile overlays (cheap, fully rebuildable).
     _pruneHotTermIds(ratio);
+    _cjkBigramTermIds.clear();
+    if (_docs.isEmpty && _hasDenseDf) {
+      _hasDenseDf = false;
+      if (_denseDf.length > 4096) {
+        _denseDf = Int32List(1024);
+      }
+    }
     _dropSetRatio(_missingTerms, ratio);
     _dropMapRatio(_queryPlanCache, ratio);
     if (shouldContinue != null && !await shouldContinue()) return;
@@ -1368,62 +1759,26 @@ class WmbpCorpus implements WmbpPostingSource {
   ) async {
     final cachedPlan = _queryPlanCache[query];
     if (cachedPlan != null) return cachedPlan;
-    final weights = <int, int>{};
-    var missing = 0;
-    if (query.weightedTerms != null) {
-      final slots = _preTokenizedSlots(query.weightedTerms!);
-      final idByTerm = <String, int?>{};
-      for (final slot in slots) {
-        if (idByTerm.containsKey(slot.term)) continue;
-        if (_missingTerms.contains(slot.term)) {
-          idByTerm[slot.term] = null;
-          continue;
-        }
-        // Always go through [_resolveTerm] so a reminted pending/hot id cannot
-        // hide the durable posting chain after a cold name-cache miss.
-        idByTerm[slot.term] = await _resolveTerm(slot.term, assign: false);
+    final slots = _querySlots(query);
+    final idByTerm = <String, int?>{};
+    for (final slot in slots) {
+      if (idByTerm.containsKey(slot.term)) continue;
+      if (_missingTerms.contains(slot.term)) {
+        idByTerm[slot.term] = null;
+        continue;
       }
-      final resolved = _resolvePreTokenizedSlots(
-        slots,
-        (term) => idByTerm[term],
-        isKnownMissing: _missingTerms.contains,
-      );
-      final compiled = (
-        terms: resolved.terms,
-        missing: missing + resolved.missingExtra,
-      );
-      _storeQueryPlan(query, compiled);
-      return compiled;
-    } else {
-      _countsBuffer.clear();
-      WmbpTokenizer.tokenizeCounts(query.text ?? '', _countsBuffer);
-      final bool hasCjkBigram = _countsHaveCjkBigram(_countsBuffer.keys);
-      for (final entry in _countsBuffer.entries) {
-        final String term = entry.key;
-        final int milli = _engineTextTokenMilli(
-          term,
-          entry.value,
-          hasCjkBigram: hasCjkBigram,
-        );
-        if (milli <= 0) continue;
-        if (_missingTerms.contains(term)) {
-          missing++;
-          continue;
-        }
-        final int? id = await _resolveTerm(term, assign: false);
-        if (id == null) {
-          missing++;
-          continue;
-        }
-        weights[id] = milli;
-      }
+      // Always go through [_resolveTerm] so a reminted pending/hot id cannot
+      // hide the durable posting chain after a cold name-cache miss.
+      idByTerm[slot.term] = await _resolveTerm(slot.term, assign: false);
     }
+    final resolved = _resolveQuerySlots(
+      slots,
+      (term) => idByTerm[term],
+      isKnownMissing: _missingTerms.contains,
+    );
     final compiled = (
-      terms: [
-        for (final entry in weights.entries)
-          WmbpQueryTerm(termId: entry.key, weightMilli: entry.value),
-      ],
-      missing: missing,
+      terms: resolved.terms,
+      missing: resolved.missingExtra,
     );
     _storeQueryPlan(query, compiled);
     return compiled;
@@ -1685,17 +2040,17 @@ class WmbpCorpus implements WmbpPostingSource {
       _pending.remove(id);
       if (doc == null) continue;
       _decWindowDocCount(windowId);
-      _subDf(doc.impacts);
+      _subDfDoc(doc);
       final credit = _handoffDfCredit;
       if (credit != null) {
-        for (final termId in doc.impacts.keys) {
+        doc.forEachTermId((termId) {
           final int left = (credit[termId] ?? 0) - 1;
           if (left <= 0) {
             credit.remove(termId);
           } else {
             credit[termId] = left;
           }
-        }
+        });
       }
       if (_handoffLocalDocs > 0) _handoffLocalDocs--;
       if (_pkToDoc[doc.primaryKey] == id) {
@@ -1756,6 +2111,12 @@ class WmbpCorpus implements WmbpPostingSource {
       _pendingTermIds.remove(entry.value);
       _rememberHot(entry.value, entry.key);
     }
+    if (_docs.isEmpty && _hasDenseDf) {
+      _hasDenseDf = false;
+      if (_denseDf.length > 65536) {
+        _denseDf = Int32List(1024);
+      }
+    }
   }
 
   List<int> _sparseUnionIds(List<int> left, List<int> right) {
@@ -1785,11 +2146,16 @@ class WmbpCorpus implements WmbpPostingSource {
     return out;
   }
 
-  void _subDf(Map<int, int> impacts) {
-    for (final termId in impacts.keys) {
-      final chain = _terms[termId];
-      if (chain == null) continue;
-      if (chain.df > 0) chain.df--;
+  void _subDfDoc(_Doc doc) {
+    final ids = doc._termIds;
+    if (ids != null && doc._impactsMap == null) {
+      for (int i = 0; i < ids.length; i++) {
+        _decDfId(ids[i]);
+      }
+      return;
+    }
+    for (final termId in doc.impacts.keys) {
+      _decDfId(termId);
     }
   }
 
@@ -1822,7 +2188,10 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   int dfOf(int termId) {
-    final int local = _terms[termId]?.df ?? 0;
+    if (!_hasDenseDf && _terms.isEmpty && _handoffDfCredit == null) {
+      return _sealed?.loadedDf(termId) ?? 0;
+    }
+    final int local = _localDfOf(termId);
     final int sealed = _sealed?.loadedDf(termId) ?? 0;
     final int credit = _handoffDfCredit?[termId] ?? 0;
     final int total = local + sealed - credit;
@@ -1831,14 +2200,16 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   int maxImpact(int termId, int windowId) {
-    final int local = _terms[termId]?.windows?[windowId]?.maxImpact ?? 0;
     final int remote = _sealed?.loadedMaxImpact(termId, windowId) ?? 0;
+    if (_terms.isEmpty) return remote;
+    final int local = _terms[termId]?.windows?[windowId]?.maxImpact ?? 0;
     return local > remote ? local : remote;
   }
 
   @override
   int macroCountOf(int termId) {
     final int sealed = _sealed?.loadedMacroCount(termId) ?? 0;
+    if (_terms.isEmpty) return sealed;
     final chain = _terms[termId];
     if (chain?.windows == null || chain!.windows!.isEmpty) return sealed;
     var maxM = -1;
@@ -1853,6 +2224,7 @@ class WmbpCorpus implements WmbpPostingSource {
   @override
   int macroMaxImpactOf(int termId, int macroId) {
     final int sealed = _sealed?.loadedMacroMaxImpact(termId, macroId) ?? 0;
+    if (_terms.isEmpty) return sealed;
     final chain = _terms[termId];
     if (chain?.windows == null) return sealed;
     var local = 0;
@@ -1868,6 +2240,7 @@ class WmbpCorpus implements WmbpPostingSource {
   List<int> windowIdsOfMacro(int termId, int macroId) {
     final remote =
         _sealed?.loadedWindowIdsOfMacro(termId, macroId) ?? const <int>[];
+    if (_terms.isEmpty) return remote;
     final chain = _terms[termId];
     if (chain?.windows == null || chain!.windows!.isEmpty) return remote;
     final local = <int>[];
@@ -1882,6 +2255,8 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   List<int> windowIdsOf(int termId) {
+    final remote = _sealed?.loadedWindowIds(termId) ?? const <int>[];
+    if (_terms.isEmpty) return remote;
     final chain = _terms[termId];
     List<int> local = const <int>[];
     if (chain != null && chain.windows != null) {
@@ -1893,7 +2268,6 @@ class WmbpCorpus implements WmbpPostingSource {
         chain.sortedWindowIds = local;
       }
     }
-    final remote = _sealed?.loadedWindowIds(termId) ?? const <int>[];
     if (remote.isEmpty) return local;
     if (local.isEmpty) return remote;
     return _sparseUnionIds(local, remote);
@@ -1901,12 +2275,13 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   WmbpEncodedWindow? windowOf(int termId, int windowId) {
+    final remote = _sealed?.loadedWindow(termId, windowId);
+    if (_terms.isEmpty) return remote;
     final window = _terms[termId]?.windows?[windowId];
     final local = window == null || window.offsets.isEmpty
         ? null
         : (window.encoded ??=
             WmbpEncodedWindow.encode(window.offsets, window.impacts));
-    final remote = _sealed?.loadedWindow(termId, windowId);
     if (local == null) return remote;
     if (remote == null) return local;
     return WmbpEncodedWindow.encode(
@@ -1917,9 +2292,10 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   List<WmbpChampionPosting> championOf(int termId) {
-    final local = _terms[termId]?.champion ?? const <WmbpChampionPosting>[];
     final remote =
         _sealed?.loadedChampions(termId) ?? const <WmbpChampionPosting>[];
+    if (_terms.isEmpty) return remote;
+    final local = _terms[termId]?.champion ?? const <WmbpChampionPosting>[];
     if (local.isEmpty) return remote;
     if (remote.isEmpty) return local;
     final merged = <WmbpChampionPosting>[...local, ...remote];
@@ -1939,25 +2315,28 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   bool? isDocActiveKnown(int docId) {
-    if (_inactive.contains(docId)) return false;
+    if (_inactive.isNotEmpty && _inactive.contains(docId)) return false;
+    final doc = _docs.isEmpty ? null : _docs[docId];
     // A newer local doc for the same PK supersedes any older sealed docId.
     // Covers upsert-without-deactivate until commit rewrites the reverse map.
-    final String? pk =
-        _docs[docId]?.primaryKey ?? _sealed?.loadedPrimaryKey(docId);
+    final String? pk = doc?.primaryKey ?? _sealed?.loadedPrimaryKey(docId);
     if (pk != null) {
-      final int? current = _pkToDoc[pk];
-      if (current != null && current != docId) return false;
-      if (_docs[docId] == null) {
-        if (_pendingDeactivatePks.containsKey(pk) || _removedPks.contains(pk)) {
+      if (_pkToDoc.isNotEmpty) {
+        final int? current = _pkToDoc[pk];
+        if (current != null && current != docId) return false;
+      }
+      if (doc == null) {
+        if ((_pendingDeactivatePks.isNotEmpty &&
+                _pendingDeactivatePks.containsKey(pk)) ||
+            (_removedPks.isNotEmpty && _removedPks.contains(pk))) {
           return false;
         }
         final int? sealedDoc = sealedDocIdOfSync(pk);
         if (sealedDoc != null && sealedDoc != docId) return false;
       }
     }
-    final doc = _docs[docId];
-    if (doc != null && !doc.sealed) return true;
     if (doc != null) {
+      if (!doc.sealed) return true;
       final mask = _masks[WmbpConstants.windowIdOf(docId)];
       if (mask == null) return true;
       final int offset = WmbpConstants.docOffsetOf(docId);
@@ -1983,18 +2362,23 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   int activeCountOf(int windowId) {
-    final int total = (_activeCount[windowId] ?? 0) +
-        (_sealed?.sealedActiveCount(windowId) ?? 0) -
-        (_inactiveWindows[windowId] ?? 0);
+    final int sealed = _sealed?.sealedActiveCount(windowId) ?? 0;
+    if (_activeCount.isEmpty && _inactiveWindows.isEmpty) return sealed;
+    final int total =
+        (_activeCount.isEmpty ? 0 : (_activeCount[windowId] ?? 0)) +
+            sealed -
+            (_inactiveWindows.isEmpty ? 0 : (_inactiveWindows[windowId] ?? 0));
     return total < 0 ? 0 : total;
   }
 
   @override
   String? primaryKeyOf(int docId) =>
-      _docs[docId]?.primaryKey ?? _sealed?.loadedPrimaryKey(docId);
+      (_docs.isEmpty ? null : _docs[docId]?.primaryKey) ??
+      _sealed?.loadedPrimaryKey(docId);
 
   @override
-  int? currentDocIdOf(String primaryKey) => _pkToDoc[primaryKey];
+  int? currentDocIdOf(String primaryKey) =>
+      _pkToDoc.isEmpty ? null : _pkToDoc[primaryKey];
 
   @override
   int? sealedDocIdOfSync(String primaryKey) {
@@ -2009,11 +2393,11 @@ class WmbpCorpus implements WmbpPostingSource {
       _sealed?.lookupPk(primaryKey);
 
   @override
-  bool isLocalDoc(int docId) => _docs.containsKey(docId);
+  bool isLocalDoc(int docId) => _docs.isNotEmpty && _docs.containsKey(docId);
 
   @override
   Future<String?> primaryKeyOfAsync(int docId) async {
-    final local = _docs[docId]?.primaryKey;
+    final local = _docs.isEmpty ? null : _docs[docId]?.primaryKey;
     if (local != null) return local;
     final cached = _sealed?.loadedPrimaryKey(docId);
     if (cached != null) return cached;
@@ -2022,36 +2406,96 @@ class WmbpCorpus implements WmbpPostingSource {
 
   @override
   int impactOf(int docId, int termId) {
-    final doc = _docs[docId];
-    if (doc != null) return doc.impacts[termId] ?? 0;
+    if (_docs.isNotEmpty) {
+      final doc = _docs[docId];
+      if (doc != null) return doc.impactOf(termId);
+    }
     final window = windowOf(termId, WmbpConstants.windowIdOf(docId));
     return window?.impactAt(WmbpConstants.docOffsetOf(docId)) ?? 0;
   }
 
   @override
-  Iterable<WmbpPendingView> get pendingDocs => _pending.values.map(
-        (doc) => WmbpPendingView(
-          docId: doc.docId,
-          primaryKey: doc.primaryKey,
-          impacts: doc.impacts,
-        ),
-      );
+  Iterable<WmbpPendingView> get pendingDocs => _pending.isEmpty
+      ? const <WmbpPendingView>[]
+      : _pending.values.map(
+          (doc) => WmbpPendingView(
+            docId: doc.docId,
+            primaryKey: doc.primaryKey,
+            impacts: doc.impacts,
+          ),
+        );
 }
 
 class _Doc {
   final int docId;
   final String primaryKey;
-  final Map<int, int> impacts;
+  Map<int, int>? _impactsMap;
+  final Int32List? _termIds;
+  final Uint8List? _q8s;
   Object? rawValue;
   bool sealed;
 
   _Doc({
     required this.docId,
     required this.primaryKey,
-    required this.impacts,
+    required Map<int, int> impacts,
     this.rawValue,
     required this.sealed,
-  });
+  })  : _impactsMap = impacts,
+        _termIds = null,
+        _q8s = null;
+
+  _Doc.compact({
+    required this.docId,
+    required this.primaryKey,
+    required Int32List termIds,
+    required Uint8List q8s,
+    this.rawValue,
+    required this.sealed,
+  })  : _impactsMap = null,
+        _termIds = termIds,
+        _q8s = q8s;
+
+  Map<int, int> get impacts {
+    final existing = _impactsMap;
+    if (existing != null) return existing;
+    final ids = _termIds!;
+    final qs = _q8s!;
+    final map = <int, int>{};
+    for (int i = 0; i < ids.length; i++) {
+      map[ids[i]] = qs[i];
+    }
+    _impactsMap = map;
+    return map;
+  }
+
+  int impactOf(int termId) {
+    final existing = _impactsMap;
+    if (existing != null) return existing[termId] ?? 0;
+    final ids = _termIds!;
+    if (ids.length <= 32) {
+      final qs = _q8s!;
+      for (int i = 0; i < ids.length; i++) {
+        if (ids[i] == termId) return qs[i];
+      }
+      return 0;
+    }
+    return impacts[termId] ?? 0;
+  }
+
+  void forEachTermId(void Function(int termId) fn) {
+    final existing = _impactsMap;
+    if (existing != null) {
+      for (final id in existing.keys) {
+        fn(id);
+      }
+      return;
+    }
+    final ids = _termIds!;
+    for (int i = 0; i < ids.length; i++) {
+      fn(ids[i]);
+    }
+  }
 }
 
 class _WindowAcc {

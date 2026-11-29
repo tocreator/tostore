@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository or generating ToStore 
 
 ## Package
 
-- ToStore — data engine (tables, KV, vectors, spaces, encryption, transactions).
+- ToStore — next-generation data engine with enterprise-grade database capabilities (multi-model storage for relational tables, KV, BM25 full-text, vector & hybrid search, LLM RAG, agent memory, knowledge base, spaces, encryption at rest, transactions; Dart SDK is pure Dart with no native binaries, Web/Wasm via IndexedDB).
 - Import: `package:tostore/tostore.dart`
 - Human tutorials: `README.md`
 - **AI programming corpus (complete):** `llms-full.txt` (generated from `doc/ai/modules/`)

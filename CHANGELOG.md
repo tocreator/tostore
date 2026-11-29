@@ -7,8 +7,10 @@ All notable changes to this project will be documented in this file.
 ### Added
 - Added `ReadConsistency` (`auto` / `strong` / `eventual`) to control whether newly written vectors are searchable before background sync completes. Configure per query via `consistency` on `vectorSearch` / `matchVector` / `orMatchVector`, or set the instance default with `DataStoreConfig.defaultVectorReadConsistency` (default `auto`).
 - Added optional `modules` on `ToStore.open` / `ToStore.memory` for size-sensitive apps: omit unused vector / full-text / sparse retrieval to shrink release packages (typically ~1–1.8 MB per architecture). Default remains `all`. Presets: `core` (tables + KV), `vector`, `textSparse`; combine with `+`. Pass the same `modules` at every open site; disabled capabilities throw `DbException` (`ResultType.devModuleNotEnabled`).
+- Added `TextIndexConfig` (`emitCjkUnigrams`, `foldDiacritics`) on `IndexSchema` (`textConfig`) for `IndexType.text` indexes. Updates apply to subsequent writes and queries without rebuilding existing indexes.
 
 ### Changed
+- Enhanced built-in full-text indexing with zero-dependency universal multilingual support—requiring no external tokenizers or dictionaries—covering whitespace-delimited scripts (Latin, Cyrillic, Arabic, Indic, Vietnamese, etc.), CJK/Kana/Hangul, and spaceless Southeast Asian scripts (Thai, Lao, Myanmar, Khmer). Also added precision matching for compound and symbol-bearing tokens (e.g. `C++`, `.NET`, `AT&T`, `$100`, `alice@example.com`, `ToStore-v3.6.5`, `1920*1080`) in both `TextQuery.text` and `TextQuery.terms`, and improved CJK write throughput with backward-compatible, zero-rebuild indexing.
 - Reduced overall release package size.
 - Optimized flush batch sizing to reduce peak memory pressure under mixed write workloads.
 

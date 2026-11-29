@@ -4743,7 +4743,9 @@ class MigrationManager {
           // After rename, it might also be modified (e.g. type changed)
           if (matchedOldIndex.unique != newIndex.unique ||
               matchedOldIndex.type != newIndex.type ||
-              matchedOldIndex.vectorConfig != newIndex.vectorConfig) {
+              matchedOldIndex.vectorConfig != newIndex.vectorConfig ||
+              (matchedOldIndex.textConfig ?? TextIndexConfig.defaultConfig) !=
+                  (newIndex.textConfig ?? TextIndexConfig.defaultConfig)) {
             operations.add(MigrationOperation(
               type: MigrationType.modifyIndex,
               indexName: newIndex.actualIndexName, // It will be renamed first
@@ -4861,9 +4863,14 @@ class MigrationManager {
         : oldIndex.fields
             .map((f) => fieldRenames[f] ?? f)
             .toList(growable: false);
+    // Note: textConfig updates persist schema metadata via modifyIndex so
+    // subsequent writes/queries use the new setting immediately, while
+    // physical rebuild detection intentionally skips textConfig-only changes.
     return oldIndex.unique != newIndex.unique ||
         oldIndex.type != newIndex.type ||
         oldIndex.vectorConfig != newIndex.vectorConfig ||
+        (oldIndex.textConfig ?? TextIndexConfig.defaultConfig) !=
+            (newIndex.textConfig ?? TextIndexConfig.defaultConfig) ||
         !_areIndexFieldsEqual(mappedOldFields, newIndex.fields);
   }
 

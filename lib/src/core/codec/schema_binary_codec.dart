@@ -49,7 +49,13 @@ abstract final class IndexSchemaFieldId {
   static const int type = 4;
   static const int vectorConfig = 5;
   static const int indexUid = 6;
+  static const int textConfig = 7;
   // Reserved 20--31.
+}
+
+abstract final class TextIndexConfigFieldId {
+  static const int emitCjkUnigrams = 1;
+  static const int foldDiacritics = 2;
 }
 
 abstract final class PrimaryKeyConfigFieldId {
@@ -490,6 +496,11 @@ abstract final class SchemaBinaryCodec {
       w.writeFieldTag(IndexSchemaFieldId.indexUid, WireType.lengthDelimited);
       w.writeString(index.indexUid.value);
     }
+    if (index.textConfig != null) {
+      w.writeMessage(IndexSchemaFieldId.textConfig, (sw) {
+        writeTextIndexConfig(sw, index.textConfig!);
+      });
+    }
   }
 
   static IndexSchema readIndexSchema(BinaryReader r) {
@@ -498,6 +509,7 @@ abstract final class SchemaBinaryCodec {
     var unique = false;
     var type = IndexType.btree;
     VectorIndexConfig? vectorConfig;
+    TextIndexConfig? textConfig;
     var indexUid = IndexUid.empty;
 
     while (!r.isEOF) {
@@ -523,6 +535,11 @@ abstract final class SchemaBinaryCodec {
         case IndexSchemaFieldId.indexUid:
           indexUid = IndexUid(r.readString());
           break;
+        case IndexSchemaFieldId.textConfig:
+          r.readMessage((nr, _) {
+            textConfig = readTextIndexConfig(nr);
+          });
+          break;
         default:
           r.skipField(wireType);
           break;
@@ -535,6 +552,7 @@ abstract final class SchemaBinaryCodec {
       unique: unique,
       type: type,
       vectorConfig: vectorConfig,
+      textConfig: textConfig,
       indexUid: indexUid,
     );
   }
@@ -809,6 +827,42 @@ abstract final class SchemaBinaryCodec {
     return VectorIndexConfig(
       indexType: indexType,
       distanceMetric: distanceMetric,
+    );
+  }
+
+  static void writeTextIndexConfig(BinaryWriter w, TextIndexConfig config) {
+    if (config.emitCjkUnigrams) {
+      w.writeFieldTag(TextIndexConfigFieldId.emitCjkUnigrams, WireType.varint);
+      w.writeBool(true);
+    }
+    if (config.foldDiacritics) {
+      w.writeFieldTag(TextIndexConfigFieldId.foldDiacritics, WireType.varint);
+      w.writeBool(true);
+    }
+  }
+
+  static TextIndexConfig readTextIndexConfig(BinaryReader r) {
+    var emitCjkUnigrams = false;
+    var foldDiacritics = false;
+
+    while (!r.isEOF) {
+      final (fid, wireType) = r.readFieldTag();
+      switch (fid) {
+        case TextIndexConfigFieldId.emitCjkUnigrams:
+          emitCjkUnigrams = r.readBool();
+          break;
+        case TextIndexConfigFieldId.foldDiacritics:
+          foldDiacritics = r.readBool();
+          break;
+        default:
+          r.skipField(wireType);
+          break;
+      }
+    }
+
+    return TextIndexConfig(
+      emitCjkUnigrams: emitCjkUnigrams,
+      foldDiacritics: foldDiacritics,
     );
   }
 

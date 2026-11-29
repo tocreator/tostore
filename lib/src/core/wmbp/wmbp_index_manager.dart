@@ -55,6 +55,7 @@ class WmbpIndexManager implements WmbpEnginePort {
     final key = _key(table, index);
     final corpus = _corpora[key];
     if (corpus == null) return null;
+    corpus.updateTextConfig(index.textConfig);
     return corpus.searchTextSync(query, topK: topK, operator: operator);
   }
 
@@ -72,6 +73,7 @@ class WmbpIndexManager implements WmbpEnginePort {
     final key = _key(table, index);
     final corpus = _corpora[key];
     if (corpus != null) {
+      corpus.updateTextConfig(index.textConfig);
       return corpus.prefersPagedSearch
           ? corpus.searchTextPaged(query, topK: topK, operator: operator)
           : Future<List<WmbpHit>>.value(
@@ -83,11 +85,14 @@ class WmbpIndexManager implements WmbpEnginePort {
       fieldName: fieldName,
       indexType: IndexType.text,
       topK: topK,
-      run: (c) => c.prefersPagedSearch
-          ? c.searchTextPaged(query, topK: topK, operator: operator)
-          : Future<List<WmbpHit>>.value(
-              c.searchText(query, topK: topK, operator: operator),
-            ),
+      run: (c) {
+        c.updateTextConfig(index.textConfig);
+        return c.prefersPagedSearch
+            ? c.searchTextPaged(query, topK: topK, operator: operator)
+            : Future<List<WmbpHit>>.value(
+                c.searchText(query, topK: topK, operator: operator),
+              );
+      },
     );
   }
 
@@ -149,6 +154,9 @@ class WmbpIndexManager implements WmbpEnginePort {
     for (final index in indexes) {
       if (index.fields.isEmpty) continue;
       final corpus = _corpora[_key(table, index)]!;
+      if (index.type == IndexType.text) {
+        corpus.updateTextConfig(index.textConfig);
+      }
       final field = index.fields.first;
       for (final row in inserts) {
         final pk = row[pkName]?.toString() ?? '';
@@ -217,6 +225,9 @@ class WmbpIndexManager implements WmbpEnginePort {
     for (final index in indexes) {
       if (index.fields.isEmpty) continue;
       final corpus = await _corpusFor(table, index);
+      if (index.type == IndexType.text) {
+        corpus.updateTextConfig(index.textConfig);
+      }
       final field = index.fields.first;
       final applyYc = YieldController(
         'WmbpIndexManager.applyChanges',
@@ -585,7 +596,7 @@ class WmbpIndexManager implements WmbpEnginePort {
     bool Function() stillCurrent,
   ) async {
     try {
-      final corpus = WmbpCorpus();
+      final corpus = WmbpCorpus(textConfig: index.textConfig);
       if (_dataStore.config.persistenceMode != PersistenceMode.memory) {
         try {
           if (!stillCurrent()) return corpus;
@@ -596,9 +607,9 @@ class WmbpIndexManager implements WmbpEnginePort {
             densePagesPerPartition: _pagesPerPartition(),
             cacheBudgetBytes: resolveWmbpCacheBudget(),
           );
+          corpus.attachSealed(view);
           if (!stillCurrent()) return corpus;
           _volumes[key] = volume;
-          corpus.attachSealed(view);
         } on DbException {
           rethrow;
         } catch (e) {

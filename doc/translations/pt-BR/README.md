@@ -38,11 +38,11 @@
 
 ## <a id="why-tostore"></a>Por que escolher a ToStore?
 
-O ToStore é um mecanismo de dados moderno para a era da AGI, cobrindo cenários locais, de borda e na nuvem com uma arquitetura unificada. Unifica dados estruturados relacionais, chave-valor, vetores densos, vetores neurais esparsos e texto não estruturado; com busca de texto completo (recuperação lexical), busca vetorial, recuperação neural esparsa e recuperação híbrida multimodal — fusão de associação semântica e recuperação factual precisa. O desempenho de operações e recuperação é logicamente desacoplado da escala de dados — mesmo um nó único comum na borda sustenta volumes ultra grandes, com capacidade limitada pelo espaço em disco.
+O ToStore é um mecanismo de dados de nova geração para a era da AGI, cobrindo cenários locais, de borda e na nuvem com uma arquitetura unificada. Unifica dados estruturados relacionais, chave-valor, vetores densos, vetores neurais esparsos e texto não estruturado; com busca de texto completo BM25, busca vetorial, recuperação neural esparsa e busca híbrida multimodal — fusão de associação semântica e recuperação factual precisa. O desempenho de operações e recuperação é logicamente desacoplado da escala de dados — mesmo um nó único comum na borda sustenta volumes ultra grandes, com capacidade limitada pelo espaço em disco.
 
-A modelagem em tempo de execução e os caminhos sem bloqueio mantêm a evolução da arquitetura sempre online: alterações declarativas de esquema, rotação de chaves e refatoração massiva concluem sem downtime. Suporta modelagem autônoma orientada por agentes e evolução dinâmica de memória, além de O&M automatizado, evolução autônoma e iteração contínua — sem interromper o serviço. Inclui transações ACID, consultas relacionais complexas (JOINs, chaves estrangeiras em cascata), TTL no nível da tabela, eviction por capacidade (FIFO / LRU), agregações, expressões atômicas, criptografia, isolamento multi-espaço com compartilhamento global, recuperação automática e um protocolo padronizado de códigos de status — atendendo cargas de alta concorrência, simulação em sandbox e multi-tenant, e encaixando-se naturalmente às necessidades dos agentes: metabolismo de memória, isolamento cognitivo do sujeito e compartilhamento de conhecimento coletivo, feedback determinístico e autocorreção.
+A modelagem em tempo de execução e os caminhos sem bloqueio mantêm a evolução da arquitetura sempre online: alterações declarativas de esquema, rotação de chaves e refatoração massiva concluem sem downtime. Suporta modelagem autônoma e evolução dinâmica de memória de agentes, além de O&M automatizado, evolução autônoma e iteração contínua — sem interromper o serviço. Seus recursos de banco de dados de nível empresarial incluem transações ACID, consultas relacionais complexas (JOINs, chaves estrangeiras em cascata), TTL no nível da tabela, evicção por capacidade (FIFO / LRU), agregações, expressões atômicas, criptografia, isolamento multi-espaço com compartilhamento global, recuperação automática e um protocolo padronizado de códigos de status — atendendo cargas de alta concorrência, simulação em sandbox e multi-tenant, e encaixando-se naturalmente às necessidades dos agentes: metabolismo de memória, isolamento cognitivo do sujeito e compartilhamento de conhecimento coletivo, feedback determinístico e autocorreção.
 
-À medida que mundos abertos imersivos, realidade mista e agentes companheiros sempre ativos entram em produção, a computação se estende ao dispositivo: terminais tornam-se nós inteligentes de geração local, percepção do ambiente, decisões em tempo real e colaboração de dados. Bancos tradicionais lutam para satisfazer ao mesmo tempo baixa latência, alta disponibilidade, offline-first e evolução online. O ToStore nasce para isso — com arquitetura de nós Self-Routing e múltiplos algoritmos de chave primária distribuída, os nós são altamente autônomos e escalam horizontalmente de forma elástica. Use-o como motor local independente imediatamente, ou evolua para um cluster multinó na nuvem com colaboração borda–nuvem — base de dados para interação multimodal, memória de curto e longo prazo, RAG, bases de conhecimento locais, modelagem espacial e colaboração autônoma na borda.
+À medida que mundos abertos imersivos, realidade mista e agentes companheiros sempre ativos entram em produção, a computação se estende ao dispositivo: terminais tornam-se nós inteligentes de geração local, percepção do ambiente, decisões em tempo real e colaboração de dados. Arquiteturas convencionais de propósito único lutam para satisfazer ao mesmo tempo baixa latência, alta disponibilidade, offline-first e evolução online. O ToStore nasce para isso — com arquitetura de nós Self-Routing e múltiplos algoritmos de chave primária distribuída, os nós são altamente autônomos e escalam horizontalmente de forma elástica. Use-o imediatamente como banco de dados embarcado local-first, ou evolua para um cluster multinó na nuvem com colaboração borda–nuvem — base de dados para aplicações LLM, interação multimodal, memória de agentes de curto e longo prazo, RAG, bases de conhecimento locais, modelagem espacial e colaboração autônoma de IA no dispositivo.
 
 ## <a id="key-features"></a>Principais recursos
 
@@ -58,14 +58,14 @@ A modelagem em tempo de execução e os caminhos sem bloqueio mantêm a evoluç�
   - Escalabilidade horizontal elástica; expansão dinâmica e distribuição de tarefas conforme a carga
 
 - 🌐 **Motor de dados unificado entre plataformas**
-  - API unificada em ambientes móveis, desktop, web e servidor
-  - Cobre dados relacionais, vetores densos / neurais esparsos e recuperação de texto
-  - Pipeline de dados completo do armazenamento local à colaboração borda-nuvem
+  - API unificada em mobile, desktop, servidor e Web (Wasm / IndexedDB)
+  - Armazenamento multimodelo: tabelas relacionais, KV, vetores densos / esparsos e texto
+  - SDK em Dart puro sem binários nativos — escala da borda local até a nuvem
 
-- 🔍 **Consultas estruturadas e recuperação híbrida**
-  - Predicados complexos, JOINs, agregações, TTL em nível de tabela e evicção por capacidade (FIFO / LRU)
-  - Busca de texto completo (lexical), vetores densos e recuperação neural esparsa na mesma cadeia de consulta
-  - Ranking por fusão de recall multi-caminho, com pontuações e diagnósticos de canal no resultado
+- 🔍 **Consultas estruturadas e busca híbrida**
+  - Predicados complexos, JOINs, agregações, TTL de tabela e evicção FIFO / LRU
+  - Busca de texto completo BM25, busca vetorial e recuperação esparsa em uma cadeia
+  - Ranking por fusão multi-caminho (ponderada / RRF) com pontuações e diagnósticos
 
 - ⚡ **Execução paralela e agendamento de recursos**
   - Cold start constante ~35 ms, independente da escala de dados
@@ -75,7 +75,7 @@ A modelagem em tempo de execução e os caminhos sem bloqueio mantêm a evoluç�
 - 🔐 **Offline-First e privacidade**
   - Mantenha os dados no dispositivo e utilizáveis offline, reduzindo a dependência da nuvem e a superfície de exposição
   - Isolamento multi-espaço com compartilhamento global opcional — pronto para multiusuário / multitenant
-  - Criptografia ChaCha20-Poly1305 e AES-256-GCM integrada
+  - Criptografia em repouso ChaCha20-Poly1305 e AES-256-GCM integrada
   - Verificado por meio de múltiplos cenários complexos de recuperação de desastres
 
 ## <a id="installation"></a>Instalação
@@ -735,17 +735,17 @@ await db.kv.setMany(settingsMap, durability: RecoveryDurability.durable);
 
 ### <a id="hybrid-advanced"></a>Vetores, texto completo e recuperação híbrida
 
-A busca de texto completo (recuperação lexical), de vetores densos e neural esparsa compartilham a mesma cadeia de consulta (`matchText` / `matchVector` / `matchSparse`): combine-as com predicados estruturados na mesma cadeia, ou funda vários ramos de recall. Pontuações e diagnósticos de canal retornam em `QueryResult.retrieval`, alinhados 1:1 com as linhas de `data`. Quando só precisa de chaves primárias e pontuações, prefira `.select(['id'])` (ou o nome do campo PK) para o motor pular a hidratação de linhas completas — senão a recuperação híbrida materializa registros inteiros (incluindo embeddings grandes) e o throughput pode cair drasticamente. Para ANN dedicado sem filtros ou fusão, `db.vectorSearch(...)` retorna `List<VectorSearchResult>` (chave primária + pontuação) com o mesmo caminho central de busca.
+A busca de texto completo BM25, a busca vetorial densa (busca de similaridade dos vizinhos mais próximos aproximados) e a recuperação neural esparsa compartilham a mesma cadeia de consulta (`matchText` / `matchVector` / `matchSparse`), oferecendo busca híbrida unificada sem precisar de um banco de dados vetorial nem de um mecanismo de texto completo separado. Combine-as com predicados estruturados na mesma cadeia, ou funda vários ramos de recall (`weightedScore` ou Reciprocal Rank Fusion, RRF) para fluxos de RAG com LLM, memória de agentes e bases de conhecimento locais. Pontuações e diagnósticos de canal retornam em `QueryResult.retrieval`, alinhados 1:1 com as linhas de `data`. Quando só precisa de chaves primárias e pontuações, prefira `.select(['id'])` (ou o nome do campo PK) para o motor pular a hidratação de linhas completas — senão a recuperação híbrida materializa registros inteiros (incluindo embeddings grandes) e o throughput pode cair drasticamente. Para ANN dedicado sem filtros ou fusão, `db.vectorSearch(...)` retorna `List<VectorSearchResult>` (chave primária + pontuação) com o mesmo caminho central de busca.
 
 **Qual índice usar**:
 
 | Índice | Melhor em | Cenários típicos |
 | :--- | :--- | :--- |
 | Índice comum (B-tree) | Igualdade / prefixo / intervalo de campo | Filtros de status, PK/FK, ordenação e joins |
-| Índice de texto completo (lexical, `IndexType.text`) | Acertos de palavra/termo no texto (sem embedding) | Busca in-app, recall de memória no dispositivo, canal exato de termos para RAG |
-| Índice vetorial denso (`IndexType.vector`) | Similaridade semântica e paráfrase | Busca semântica, vizinhos RAG gerais |
+| Índice de texto completo (BM25, `IndexType.text`) | Acertos de palavra/termo no texto (sem embedding) | Busca in-app, memória de agentes, canal exato de termos para RAG |
+| Índice vetorial denso (`IndexType.vector`) | Busca de similaridade semântica e paráfrase | Busca semântica, busca vetorial, vizinhos RAG gerais |
 | Índice sparse neural (`IndexType.sparse`) | Semântica sparse ponderada, mais interpretável | Recuperação sparse; misturar com texto completo / denso |
-| Híbrido (vários caminhos em uma cadeia) | Correspondência precisa de palavras-chave + cobertura semântica | RAG de produção, bases de conhecimento sem omissões |
+| Híbrido (vários caminhos em uma cadeia) | Correspondência precisa de palavras-chave + cobertura semântica | RAG com LLM em produção, bases de conhecimento locais e busca híbrida |
 
 **Visibilidade de busca**: Após insert/update/delete bem-sucedido, índices comuns, de texto completo e esparsos ficam imediatamente pesquisáveis. A visibilidade da busca vetorial é controlada por `ReadConsistency` (`consistency` por consulta, ou globalmente via `DataStoreConfig.defaultVectorReadConsistency`, padrão `auto`): após escritas pouco frequentes ou pequenas, novos vetores continuam imediatamente pesquisáveis; durante escritas sustentadas de alta frequência ou lotes grandes, `auto` prioriza o throughput de busca e os novos dados ficam visíveis após a sincronização em segundo plano. Use `strong` quando cada escrita recente deve ser imediatamente pesquisável, ou `eventual` para buscar apenas dados de índice já sincronizados.
 
@@ -798,12 +798,21 @@ final queryVector =
     VectorData.fromList(List.generate(128, (i) => i * 0.01));
 final querySparse = SparseVectorData.fromMap({12: 0.8, 45: 0.6, 90: 0.3});
 
-// 1) Busca de texto completo (lexical; engine tokenizes TextQuery.text;
-//    or use pre-tokenized TextQuery.terms / termsWeighted)
+// 1) Busca de texto completo (tokenização multilíngue integrada; nenhum tokenizador ou dicionário externo necessário)
+//    - TextQuery.text: busca em texto livre (ex. caixa de busca); o motor tokeniza
+//      automaticamente e combina tokens via `operator` (`or` padrão / `and`)
 final textHits = await db
     .query('documents')
     .select(['id'])
     .matchText('content', TextQuery.text('distributed kernel storage'))
+    .limit(5);
+
+//    - TextQuery.terms / termsWeighted: correspondência exata por unidade (cada entrada deve
+//      corresponder como unidade inteira — ideal para palavras-chave exatas, versões, símbolos ou pesos)
+final exactHits = await db
+    .query('documents')
+    .select(['id'])
+    .matchText('content', TextQuery.terms(['ToStore-v3.6.5', 'C++']))
     .limit(5);
 
 // 2) Neural sparse retrieval
@@ -879,10 +888,13 @@ final ann = await db.vectorSearch(
 **Parâmetros de recuperação encadeada** (cada `match*` / `orMatch*`, mais `limit` na cadeia):
 
 - Texto
-  - `TextQuery.text`: tokenizado pelo motor
-  - `TextQuery.terms` / `termsWeighted`: pré-tokenizado; sem segunda passagem; termos latinos devem coincidir com o índice (geralmente minúsculas)
-  - `operator`: `or` (padrão; ranking por união) ou `and` (todo termo de peso positivo deve acertar, depois ordena)
-  - Correspondência de frases não é suportada
+  - A tokenização multilíngue integrada cobre nativamente escritas separadas por espaços, CJK/Kana/Hangul e escritas do Sudeste Asiático sem espaços — nenhum tokenizador ou dicionário externo necessário.
+  - `TextIndexConfig` opcional em `IndexSchema` (`textConfig`; alterações aplicam-se imediatamente a novas gravações e consultas sem reconstruir índices existentes):
+    - `emitCjkUnigrams` (padrão `false`): também indexa caracteres CJK individuais dentro de sequências de vários caracteres (ative apenas quando precisar de busca por caractere CJK único; caracteres isolados são sempre indexados)
+    - `foldDiacritics` (padrão `false`): normaliza acentos e diacríticos latinos para letras base ASCII (ex.: `café` → `cafe`, `über` → `uber`)
+  - `TextQuery.text(String)` — **Busca em texto livre** (ex. caixa de busca): o motor tokeniza automaticamente e busca via `operator` (`or` padrão: qualquer token ordenado por relevância; `and`: todos os tokens). Trata maiúsculas/largura total e tokens com símbolos/compostos comuns (`C++`, `.NET`, `AT&T`, `$100`, `alice@example.com`, `ToStore-v3.6.5`, `1920*1080`, `37°C`).
+  - `TextQuery.terms(List<String>)` / `termsWeighted(List<TextTerm>)` — **Correspondência exata por unidade e ponderada**: cada entrada é tratada como uma unidade indivisível (todas as suas partes devem coincidir juntas — ideal para palavras-chave exatas, símbolos, versões ou pesos por termo como `C++`, `.NET`, `ToStore-v3.6.5`, `alice@example.com`). Múltiplas entradas combinam-se via `operator` (`or` / `and`).
+  - `operator`: `or` (padrão; qualquer token/entrada) ou `and` (todo token/entrada deve coincidir, depois ordena)
 - Esparso
   - `SparseVectorData` / `SparseVectorData.fromMap(...)`: vetor de consulta esparso
   - Pesos do lado do documento devem preferencialmente cair em `(0, 1]`
@@ -1943,6 +1955,10 @@ final db = await ToStore.open(
   ),
 );
 ```
+
+### <a id="platform-runtime"></a>Suporte a plataformas e runtime
+
+A implementação em Dart do ToStore é escrita em Dart puro, sem dependências binárias nativas ou configuração de canais de plataforma — zero configuração em Android, iOS, macOS, Windows, Linux, HarmonyOS, servidores Dart e Web (compatível com JavaScript e WebAssembly / Wasm, com persistência no navegador via IndexedDB).
 
 ### <a id="bundle-size"></a>Otimização de tamanho (módulos sob demanda)
 
