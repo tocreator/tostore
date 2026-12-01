@@ -286,10 +286,4 @@ class NghIndexMeta {
           clearNullFloor ? null : (nullFloorVersion ?? this.nullFloorVersion),
     );
   }
-
-  @override
-  String toString() => 'NghIndexMeta(uid: $indexUid, table: $tableUid, '
-      'dim: $dimensions, vectors: $totalVectors, '
-      'deleted: $deletedCount, layout: $layoutVersion, '
-      'leafPartitions: $leafPartitionCount)';
 }

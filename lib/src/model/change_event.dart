@@ -21,9 +21,4 @@ class ChangeEvent {
     this.record,
     this.oldRecord,
   });
-
-  @override
-  String toString() {
-    return 'ChangeEvent(type: $type, tableUid: $tableUid, record: $record, oldRecord: $oldRecord)';
-  }
 }

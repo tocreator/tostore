@@ -776,12 +776,51 @@ class V3Upgrade {
         if (hadLegacyKeys) changed = true;
         migrated.add(batch.copyWith(tablePlans: plans));
       }
-      if (changed) {
-        final updated = meta.copyWith(pendingBatches: migrated);
+      if (changed && metaJson != null) {
+        metaJson['pendingBatches'] = [
+          for (final b in migrated)
+            {
+              'batchId': b.batchId,
+              'batchType': b.batchType.value,
+              'start': {
+                'partitionIndex': b.start.partitionIndex,
+                'entrySeq': b.start.entrySeq,
+              },
+              'end': {
+                'partitionIndex': b.end.partitionIndex,
+                'entrySeq': b.end.entrySeq,
+              },
+              'tablePlans': {
+                for (final e in b.tablePlans.entries)
+                  e.key.value: {
+                    'willUpdateTableDataMeta': e.value.willUpdateTableDataMeta,
+                    'indexes': [for (final idx in e.value.indexes) idx.value],
+                    'willUpdateIndexMeta': e.value.willUpdateIndexMeta,
+                    if (e.value.baseTotalRecordCount != null)
+                      'baseTotalRecordCount': e.value.baseTotalRecordCount,
+                    if (e.value.baseTotalSizeBytes != null)
+                      'baseTotalSizeBytes': e.value.baseTotalSizeBytes,
+                    if (e.value.baseIndexTotalEntryCount != null)
+                      'baseIndexTotalEntryCount': {
+                        for (final ie
+                            in e.value.baseIndexTotalEntryCount!.entries)
+                          ie.key.value: ie.value,
+                      },
+                    if (e.value.baseIndexTotalSizeBytes != null)
+                      'baseIndexTotalSizeBytes': {
+                        for (final ie
+                            in e.value.baseIndexTotalSizeBytes!.entries)
+                          ie.key.value: ie.value,
+                      },
+                  },
+              },
+              'createdAt': b.createdAt,
+            },
+        ];
         try {
           await _dataStore.storage.writeAsString(
             walMetaPath,
-            _v3JsonEncoder.convert(updated.toJson()),
+            _v3JsonEncoder.convert(metaJson),
             flush: true,
           );
           Logger.info(

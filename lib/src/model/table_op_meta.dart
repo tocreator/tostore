@@ -51,15 +51,6 @@ class TableOpMeta {
         completed: completed ?? this.completed,
       );
 
-  Map<String, dynamic> toJson() => {
-        'opId': opId,
-        'tableUid': tableUid,
-        'type': type,
-        'cutoff': cutoff.toJson(),
-        'createdAt': createdAt,
-        'completed': completed,
-      };
-
   static TableOpMeta fromJson(Map<String, dynamic> json) => TableOpMeta(
         opId: (json['opId'] as String?) ?? '',
         tableUid: TableUid(

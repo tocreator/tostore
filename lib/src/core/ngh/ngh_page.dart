@@ -931,10 +931,6 @@ final class NghPageId {
 
   @override
   int get hashCode => Object.hash(partitionNo, pageNo);
-
-  @override
-  String toString() =>
-      isNone ? 'NghPageId.none' : 'NghPageId(p$partitionNo, pg$pageNo)';
 }
 
 // ============================================================================

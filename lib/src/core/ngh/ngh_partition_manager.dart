@@ -94,9 +94,6 @@ final class NghPagePtr {
   }
 
   @override
-  String toString() => 'NghPagePtr(${category.name}, p$partitionNo, pg$pageNo)';
-
-  @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is NghPagePtr &&

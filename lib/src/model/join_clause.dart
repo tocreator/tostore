@@ -37,11 +37,6 @@ class JoinClause {
   });
 
   /// Convert to a string representation for debugging
-  @override
-  String toString() {
-    final joinTypeStr = type.toString().split('.').last.toUpperCase();
-    return '$joinTypeStr JOIN $table ON $firstKey $operator $secondKey';
-  }
 }
 
 /// Internal class to store pending foreign key join requests

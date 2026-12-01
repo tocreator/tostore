@@ -5428,13 +5428,8 @@ int _buildQuerySignatureHash({
       hashString(obj.toString());
     } else {
       hashByte(0x0A);
-      try {
-        final dynamic jsonVal = (obj as dynamic).toJson();
-        if (!identical(jsonVal, obj)) {
-          hashObject(jsonVal, depth + 1);
-          return;
-        }
-      } catch (_) {}
+      hashString(obj.runtimeType.toString());
+      hashByte(0x3A);
       hashString(obj.toString());
     }
   }

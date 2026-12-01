@@ -22,22 +22,6 @@ class BatchTablePlan {
     this.baseIndexTotalSizeBytes,
   });
 
-  Map<String, dynamic> toJson() => {
-        'willUpdateTableDataMeta': willUpdateTableDataMeta,
-        'indexes': indexes.map((e) => e.value).toList(),
-        'willUpdateIndexMeta': willUpdateIndexMeta,
-        if (baseTotalRecordCount != null)
-          'baseTotalRecordCount': baseTotalRecordCount,
-        if (baseTotalSizeBytes != null)
-          'baseTotalSizeBytes': baseTotalSizeBytes,
-        if (baseIndexTotalEntryCount != null)
-          'baseIndexTotalEntryCount':
-              baseIndexTotalEntryCount!.map((k, v) => MapEntry(k.value, v)),
-        if (baseIndexTotalSizeBytes != null)
-          'baseIndexTotalSizeBytes':
-              baseIndexTotalSizeBytes!.map((k, v) => MapEntry(k.value, v)),
-      };
-
   static BatchTablePlan fromJson(Map<String, dynamic> json) {
     Map<IndexUid, int>? mapIndexTotals(Map? raw) {
       if (raw == null) return null;
@@ -133,9 +117,4 @@ class BatchContext {
 
   @override
   int get hashCode => Object.hash(batchId, batchType, skipPageRedoRecord);
-
-  @override
-  String toString() =>
-      'BatchContext(batchId: $batchId, batchType: ${batchType.value}'
-      '${skipPageRedoRecord ? ', skipPageRedoRecord' : ''})';
 }

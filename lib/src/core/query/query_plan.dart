@@ -16,11 +16,6 @@ class QueryPlan {
     List<String>? naturalOrderBy,
   }) : naturalOrderBy = naturalOrderBy ?? const <String>[];
 
-  @override
-  String toString() {
-    return 'QueryPlan(operation: ${operation.toString()}, naturalOrderBy: $naturalOrderBy)';
-  }
-
   /// get query plan description
   String explain() {
     return _explainOperation(operation);
@@ -74,18 +69,6 @@ class QueryOperation {
     this.indexUid,
     this.value,
   });
-
-  @override
-  String toString() {
-    final parts = [type.toString().split('.').last];
-    if (indexUid != null && indexUid!.isNotEmpty) {
-      parts.add('index: selected');
-    }
-    if (value != null) {
-      parts.add('value: $value');
-    }
-    return 'Operation(${parts.join(', ')})';
-  }
 }
 
 /// query operation type

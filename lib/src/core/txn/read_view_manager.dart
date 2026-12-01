@@ -19,9 +19,6 @@ final class ReadView extends LinkedListEntry<ReadView> {
     this.snapshotPointer,
     required this.walCycle,
   }) : createdAt = DateTime.now();
-
-  @override
-  String toString() => 'ReadView(id: $id, snapshot: $snapshotPointer)';
 }
 
 /// Tracks active read views so flushed pending-buffer eviction can wait until

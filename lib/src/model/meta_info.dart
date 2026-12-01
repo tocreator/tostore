@@ -45,10 +45,6 @@ final class TreePagePtr {
 
   @override
   int get hashCode => partitionNo.hashCode ^ pageNo.hashCode;
-
-  @override
-  String toString() =>
-      isNull ? 'TreePagePtr.null' : 'TreePagePtr($partitionNo:$pageNo)';
 }
 
 // ============================================================================
@@ -104,9 +100,6 @@ class FileInfo {
       'data': data,
     };
   }
-
-  @override
-  String toString() => 'FileInfo(path: $path, meta: $meta, data: $data)';
 }
 
 /// file meta model
@@ -174,10 +167,6 @@ class FileMeta {
       'timestamps': timestamps.toJson(),
     };
   }
-
-  @override
-  String toString() =>
-      'FileMeta(version: $version, name: $name, fileSizeInBytes: $fileSizeInBytes, timestamps: $timestamps)';
 }
 
 /// table data meta model
@@ -378,10 +367,6 @@ class TableDataMeta {
       btreeHeight: (json['btreeHeight'] as num).toInt(),
     );
   }
-
-  @override
-  String toString() =>
-      'TableDataMeta(version: $version, tableUid: $tableUid, totalSizeBytes: $totalSizeBytes, overflowTotalSizeBytes: $overflowTotalSizeBytes, totalRecordCount: $totalRecordCount, btreePartitionCount: $btreePartitionCount, overflowPartitionCount: $overflowPartitionCount, btreeHeight: $btreeHeight, btreeRoot: $btreeRoot)';
 }
 
 /// timestamp info
@@ -440,10 +425,6 @@ class Timestamps {
       'modified': modified.toIso8601String(),
     };
   }
-
-  @override
-  String toString() =>
-      'Timestamps(created: ${created.toIso8601String()}, modified: ${modified.toIso8601String()})';
 }
 
 /// Stable storage slot metadata for a table field.
@@ -670,11 +651,6 @@ class SchemaPartitionMeta {
       dirIndex: dirIndex ?? this.dirIndex,
     );
   }
-
-  @override
-  String toString() {
-    return 'SchemaPartitionMeta(version: $version, index: $index, fileSizeInBytes: $fileSizeInBytes, tableUids: $tableUids, tableSizes: $tableSizes, timestamps: $timestamps)';
-  }
 }
 
 /// index meta
@@ -874,11 +850,6 @@ class IndexMeta {
       btreeHeight: (json['btreeHeight'] as num).toInt(),
     );
   }
-
-  @override
-  String toString() {
-    return 'IndexMeta(version: $version, indexUid: $indexUid, tableUid: $tableUid, isBuilding: $isBuilding, totalSizeBytes: $totalSizeBytes, totalEntryCount: $totalEntryCount, btreePartitionCount: $btreePartitionCount, btreeHeight: $btreeHeight, btreeRoot: $btreeRoot)';
-  }
 }
 
 /// Directory mapping for table partitions.
@@ -928,23 +899,6 @@ class DirectoryMapping {
     );
   }
 
-  Map<String, dynamic> toJson() {
-    final Map<String, int> p2d = <String, int>{};
-    partitionToDir.forEach((key, value) {
-      p2d[key.toString()] = value;
-    });
-
-    final Map<String, int> d2c = <String, int>{};
-    dirToFileCount.forEach((key, value) {
-      d2c[key.toString()] = value;
-    });
-
-    return {
-      'partitionToDir': p2d,
-      'dirToFileCount': d2c,
-    };
-  }
-
   /// Get directory index for a given partition index.
   int? getDirIndex(int partitionIndex) => partitionToDir[partitionIndex];
 
@@ -986,10 +940,6 @@ class DirectoryMapping {
     return copyWith(
         partitionToDir: newPartitionToDir, dirToFileCount: newDirToFileCount);
   }
-
-  @override
-  String toString() =>
-      'DirectoryMapping(partitionToDir: $partitionToDir, dirToFileCount: $dirToFileCount)';
 }
 
 /// Directory mapping for string-keyed partitions (e.g., migration tasks).
@@ -1099,10 +1049,6 @@ class DirectoryMappingString {
 
     return copyWith(idToDir: newIdToDir, dirToFileCount: newDirToFileCount);
   }
-
-  @override
-  String toString() =>
-      'DirectoryMappingString(idToDir: $idToDir, dirToFileCount: $dirToFileCount)';
 }
 
 String? _nonEmptyString(dynamic raw) {

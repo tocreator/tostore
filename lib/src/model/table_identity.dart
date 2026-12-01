@@ -31,8 +31,6 @@ extension type const TableUid(String value) implements String {
   bool get isEmpty => value.isEmpty;
   bool get isNotEmpty => value.isNotEmpty;
 
-  String toJson() => value;
-
   static TableUid? tryParse(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     return TableUid(raw);
@@ -61,8 +59,6 @@ extension type TableName(String value) implements String {
   bool get isEmpty => value.isEmpty;
   bool get isNotEmpty => value.isNotEmpty;
 
-  String toJson() => value;
-
   static TableName? tryParse(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     return TableName(raw);
@@ -82,8 +78,6 @@ extension type const IndexUid(String value) implements String {
 
   bool get isEmpty => value.isEmpty;
   bool get isNotEmpty => value.isNotEmpty;
-
-  String toJson() => value;
 
   static IndexUid? tryParse(String? raw) {
     if (raw == null || raw.isEmpty) return null;
@@ -117,8 +111,6 @@ extension type IndexName(String value) implements String {
   bool get isEmpty => value.isEmpty;
   bool get isNotEmpty => value.isNotEmpty;
 
-  String toJson() => value;
-
   static IndexName? tryParse(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     return IndexName(raw);
@@ -136,8 +128,6 @@ extension type IndexName(String value) implements String {
 extension type ForeignKeyUid(String value) implements String {
   bool get isEmpty => value.isEmpty;
   bool get isNotEmpty => value.isNotEmpty;
-
-  String toJson() => value;
 
   static ForeignKeyUid? tryParse(String? raw) {
     if (raw == null || raw.isEmpty) return null;

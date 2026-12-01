@@ -56,9 +56,6 @@ final class WmbpPagePtr {
   }
 
   @override
-  String toString() => 'WmbpPagePtr(p$partitionNo, pg$pageNo)';
-
-  @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is WmbpPagePtr &&

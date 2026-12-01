@@ -50,15 +50,6 @@ class PendingParallelBatch {
 
   Iterable<TableUid> get tableUids => tablePlans.keys;
 
-  Map<String, dynamic> toJson() => {
-        'batchId': batchId,
-        'batchType': batchType.value,
-        'start': start.toJson(),
-        'end': end.toJson(),
-        'tablePlans': tablePlans.map((k, v) => MapEntry(k.value, v.toJson())),
-        'createdAt': createdAt,
-      };
-
   static PendingParallelBatch fromJson(Map<String, dynamic> json) {
     final rawPlans = (json['tablePlans'] as Map?) ??
         (json['tablePlan'] as Map?) ??
@@ -184,20 +175,6 @@ class WalMeta {
           lastRecoveredTailFileSize ?? this.lastRecoveredTailFileSize,
     );
   }
-
-  Map<String, dynamic> toJson() => {
-        'checkpoint': checkpoint.toJson(),
-        'existingStartPartitionIndex': existingStartPartitionIndex,
-        'existingEndPartitionIndex': existingEndPartitionIndex,
-        'pendingBatches': pendingBatches.map((e) => e.toJson()).toList(),
-        'tableOps': tableOps.map((k, v) => MapEntry(k, v.toJson())),
-        if (directoryMapping != null)
-          'directoryMapping': directoryMapping!.toJson(),
-        if (lastRecoveredPointer != null)
-          'lastRecoveredPointer': lastRecoveredPointer!.toJson(),
-        if (lastRecoveredTailFileSize != null)
-          'lastRecoveredTailFileSize': lastRecoveredTailFileSize,
-      };
 
   static WalMeta initial({required int startPartitionIndex}) => WalMeta(
         checkpoint:
