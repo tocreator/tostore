@@ -4821,7 +4821,151 @@ class NghGraphEngine {
       );
     }
 
-    /// In-memory insert after batch pin/hydrate. Returns false if any nav/leaf
+    /// Ensures the first leaf-level nav page exists for [rootId].
+    NghPageId ensureRootHead(int rootId) {
+      var headId = state!.firstInternalByRoot[rootId];
+      if (!headId.isNone) return headId;
+      final (pPtrs, pMeta) = _partitionManager.allocatePagesBatchSync(
+        NghDataCategory.nav,
+        currentMeta,
+        1,
+      );
+      currentMeta = pMeta;
+      final pPtr = pPtrs.first;
+      headId = NghPageId(pPtr.partitionNo, pPtr.pageNo);
+      final emptyP = NghNavBTreePage(
+        rootCentroidId: rootId,
+        flags: NghNavBTreePage.flagLeafLevel,
+        entries: [],
+      );
+      markInsertNav(headId, emptyP);
+      state.setFirstInternal(rootId, headId);
+      return headId;
+    }
+
+    ({
+      NghPageId childId,
+      int bestIdx,
+      NghPageId? dualMidChildId,
+      List<
+          ({
+            NghPageId pageId,
+            NghNavBTreePage page,
+            int childIdx
+          })>? dualMidPath,
+    }) selectNextMidStep(
+      int rootId,
+      NghPageId curId,
+      NghNavBTreePage cur,
+      int hop,
+      List<({NghPageId pageId, NghNavBTreePage page, int childIdx})> path,
+      Float32x4List qLowSimd,
+    ) {
+      if (hop > NghNavBTreePage.maxTreeHops) {
+        throw DbException([
+          GeneralStatus(
+            type: ResultType.engError,
+            message:
+                'NGH insert descent exceeded maxTreeHops=${NghNavBTreePage.maxTreeHops} '
+                '(root=$rootId). Refusing to rewrite a mid page as a leaf.',
+          )
+        ]);
+      }
+      if (cur.entries.isEmpty) {
+        throw DbException([
+          GeneralStatus(
+            type: ResultType.engError,
+            message:
+                'NGH insert mid nav page has no children (root=$rootId, page=$curId).',
+          )
+        ]);
+      }
+      // Pull deferred child summaries into this mid before scoring.
+      flushPendingBubblesUnder(curId);
+      final top = insertTop2Nav(cur, qLowSimd);
+      final bestIdx = top.bestIdx;
+      final secondIdx = top.secondIdx;
+      NghPageId? dualMidChildId;
+      List<({NghPageId pageId, NghNavBTreePage page, int childIdx})>?
+          dualMidPath;
+      if (secondIdx >= 0 && top.secondScore >= top.bestScore * dualRatio) {
+        final altId = cur.entries[secondIdx].childPageId;
+        if (!altId.isNone) {
+          dualMidChildId = altId;
+          dualMidPath = [
+            ...path,
+            (pageId: curId, page: cur, childIdx: secondIdx),
+          ];
+        }
+      }
+      final childId = cur.entries[bestIdx].childPageId;
+      if (childId.isNone) {
+        throw DbException([
+          GeneralStatus(
+            type: ResultType.engError,
+            message:
+                'NGH insert mid entry has no child page (root=$rootId, page=$curId).',
+          )
+        ]);
+      }
+      return (
+        childId: childId,
+        bestIdx: bestIdx,
+        dualMidChildId: dualMidChildId,
+        dualMidPath: dualMidPath,
+      );
+    }
+
+    void plantFirstLeafInEmptyNav(
+      int rootId,
+      NghPageId curId,
+      NghNavBTreePage cur,
+      List<({NghPageId pageId, NghNavBTreePage page, int childIdx})> path,
+      NghLeafSlot newSlot,
+    ) {
+      flushAllPendingBubbles();
+      final (leafPtrs, leafMeta) = _partitionManager.allocatePagesBatchSync(
+        NghDataCategory.leaf,
+        currentMeta,
+        1,
+      );
+      currentMeta = leafMeta;
+      final leafPtr = leafPtrs.first;
+      final leafId = NghPageId(leafPtr.partitionNo, leafPtr.pageNo);
+      final leafCentroidId = ++state!.nextCentroidId;
+      final leafPage = NghLeafPage(
+        centroidId: leafCentroidId,
+        dimensions: currentMeta.dimensions,
+        slots: <NghLeafSlot>[],
+      )..addSlot(newSlot);
+      appendedPkLocators.putIfAbsent(newSlot.primaryKey, () => []).add(
+            NghPkLocator(
+              centroidId: leafCentroidId,
+              partitionNo: leafPtr.partitionNo,
+              pageNo: leafPtr.pageNo,
+              slotIndex: 0,
+            ),
+          );
+      insertLeaves[leafId] = leafPage;
+      dirtyLeafPages[leafPtr] = leafPage;
+
+      final entry = CentroidBranchEntry(
+        centroidId: leafCentroidId,
+        leafPageId: leafId,
+        leafSlotCount: 1,
+        centroid48D: leafPage.normalizedMean48(),
+      );
+      cur.entries.add(entry);
+      markInsertNav(curId, cur);
+      bubbleSummaryUp(
+        rootId: rootId,
+        childId: curId,
+        childPage: cur,
+        path: path,
+      );
+    }
+
+    /// Synchronous root descent + leaf insertion. Returns `false` if any needed
     /// page still needs disk I/O (caller falls back to [insertIntoRoot]).
     bool insertIntoRootSync(
       int rootId,
@@ -4830,151 +4974,40 @@ class NghGraphEngine {
     ) {
       if (!insertNavRootsReady.contains(rootId)) return false;
 
-      var headId = state!.firstInternalByRoot[rootId];
-      if (headId.isNone) {
-        final (pPtrs, pMeta) = _partitionManager.allocatePagesBatchSync(
-          NghDataCategory.nav,
-          currentMeta,
-          1,
-        );
-        currentMeta = pMeta;
-        final pPtr = pPtrs.first;
-        headId = NghPageId(pPtr.partitionNo, pPtr.pageNo);
-        final emptyP = NghNavBTreePage(
-          rootCentroidId: rootId,
-          flags: NghNavBTreePage.flagLeafLevel,
-          entries: [],
-        );
-        markInsertNav(headId, emptyP);
-        state.setFirstInternal(rootId, headId);
-      }
-
-      var curId = headId;
+      var curId = ensureRootHead(rootId);
       final head = resolveInsertNav(curId);
       if (head == null) return false;
       var cur = head;
       final path = <({NghPageId pageId, NghNavBTreePage page, int childIdx})>[];
 
       var hop = 0;
-      // Last mid hop may dual-fork into a near-second child (write-path beam).
       NghPageId? dualMidChildId;
       List<({NghPageId pageId, NghNavBTreePage page, int childIdx})>?
           dualMidPath;
       while (!cur.isLeafLevel) {
-        if (++hop > NghNavBTreePage.maxTreeHops) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message:
-                  'NGH insert descent exceeded maxTreeHops=${NghNavBTreePage.maxTreeHops} '
-                  '(root=$rootId). Refusing to rewrite a mid page as a leaf.',
-            )
-          ]);
-        }
-        if (cur.entries.isEmpty) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message:
-                  'NGH insert mid nav page has no children (root=$rootId, page=$curId).',
-            )
-          ]);
-        }
-        // Pull deferred child summaries into this mid before scoring.
-        flushPendingBubblesUnder(curId);
-        final top = insertTop2Nav(cur, qLowSimd);
-        final bestIdx = top.bestIdx;
-        final secondIdx = top.secondIdx;
-        final bestScore = top.bestScore;
-        final secondScore = top.secondScore;
-        // Remember near-second mid child at this hop; overwritten each hop so
-        // only the last mid (parent of leaf-level) dual-forks.
-        dualMidChildId = null;
-        dualMidPath = null;
-        if (secondIdx >= 0 && secondScore >= bestScore * dualRatio) {
-          final altId = cur.entries[secondIdx].childPageId;
-          if (!altId.isNone) {
-            dualMidChildId = altId;
-            dualMidPath = [
-              ...path,
-              (pageId: curId, page: cur, childIdx: secondIdx),
-            ];
-          }
-        }
-        final childId = cur.entries[bestIdx].childPageId;
-        if (childId.isNone) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message:
-                  'NGH insert mid entry has no child page (root=$rootId, page=$curId).',
-            )
-          ]);
-        }
-        path.add((pageId: curId, page: cur, childIdx: bestIdx));
-        curId = childId;
+        final step =
+            selectNextMidStep(rootId, curId, cur, ++hop, path, qLowSimd);
+        dualMidChildId = step.dualMidChildId;
+        dualMidPath = step.dualMidPath;
+        path.add((pageId: curId, page: cur, childIdx: step.bestIdx));
+        curId = step.childId;
         final next = resolveInsertNav(curId);
         if (next == null) return false;
         cur = next;
       }
 
       if (cur.entries.isEmpty) {
-        flushAllPendingBubbles();
-        final (leafPtrs, leafMeta) = _partitionManager.allocatePagesBatchSync(
-          NghDataCategory.leaf,
-          currentMeta,
-          1,
-        );
-        currentMeta = leafMeta;
-        final leafPtr = leafPtrs.first;
-        final leafId = NghPageId(leafPtr.partitionNo, leafPtr.pageNo);
-        final leafCentroidId = ++state.nextCentroidId;
-        final leafPage = NghLeafPage(
-          centroidId: leafCentroidId,
-          dimensions: currentMeta.dimensions,
-          slots: <NghLeafSlot>[],
-        )..addSlot(newSlot);
-        appendedPkLocators.putIfAbsent(newSlot.primaryKey, () => []).add(
-              NghPkLocator(
-                centroidId: leafCentroidId,
-                partitionNo: leafPtr.partitionNo,
-                pageNo: leafPtr.pageNo,
-                slotIndex: 0,
-              ),
-            );
-        insertLeaves[leafId] = leafPage;
-        dirtyLeafPages[leafPtr] = leafPage;
-
-        final entry = CentroidBranchEntry(
-          centroidId: leafCentroidId,
-          leafPageId: leafId,
-          leafSlotCount: 1,
-          centroid48D: leafPage.normalizedMean48(),
-        );
-        cur.entries.add(entry);
-        markInsertNav(curId, cur);
-        bubbleSummaryUp(
-          rootId: rootId,
-          childId: curId,
-          childPage: cur,
-          path: path,
-        );
+        plantFirstLeafInEmptyNav(rootId, curId, cur, path, newSlot);
         return true;
       }
 
-      CentroidBranchEntry? bestEntry;
-      CentroidBranchEntry? secondEntry;
-      var bestScore = -1e9;
-      var secondScore = -1e9;
       final leafTop = insertTop2Nav(cur, qLowSimd);
-      if (cur.entries.isNotEmpty) {
-        bestEntry = cur.entries[leafTop.bestIdx];
-        bestScore = leafTop.bestScore;
-        if (leafTop.secondIdx >= 0) {
-          secondEntry = cur.entries[leafTop.secondIdx];
-          secondScore = leafTop.secondScore;
-        }
-      }
+      final best = cur.entries[leafTop.bestIdx];
+      final secondEntry =
+          leafTop.secondIdx >= 0 ? cur.entries[leafTop.secondIdx] : null;
+      final needLeafDual = secondEntry != null &&
+          !identical(secondEntry, best) &&
+          leafTop.secondScore >= leafTop.bestScore * dualRatio;
 
       // True when the leaf is already in-memory (or will be allocated empty).
       // Used to fail sync *before* mutating best, so async fallback cannot
@@ -4993,9 +5026,6 @@ class NghGraphEngine {
                 null;
       }
 
-      final needLeafDual = secondEntry != null &&
-          !identical(secondEntry, bestEntry) &&
-          secondScore >= bestScore * dualRatio;
       final midAltId = dualMidChildId;
       final midAltPath = dualMidPath;
       NghNavBTreePage? midAltPage;
@@ -5011,36 +5041,20 @@ class NghGraphEngine {
         midAltBest = midAltPage.entries[altTop.bestIdx];
         if (!leafReadyForSync(midAltBest)) return false;
       }
-      final best = bestEntry;
-      if (best == null || !leafReadyForSync(best)) return false;
+      if (!leafReadyForSync(best)) return false;
       final dualLeaf = needLeafDual ? secondEntry : null;
-      if (needLeafDual && (dualLeaf == null || !leafReadyForSync(dualLeaf))) {
+      if (dualLeaf != null && !leafReadyForSync(dualLeaf)) {
         return false;
       }
 
       final owner = (pageId: curId, page: cur);
-      if (!insertSlotIntoLeafSync(
-        rootId,
-        best,
-        owner,
-        path,
-        newSlot,
-      )) {
+      if (!insertSlotIntoLeafSync(rootId, best, owner, path, newSlot)) {
         return false;
       }
-      // Leaf-level dual-home under the same nav page (boundary vectors).
-      if (dualLeaf != null) {
-        if (!insertSlotIntoLeafSync(
-          rootId,
-          dualLeaf,
-          owner,
-          path,
-          newSlot,
-        )) {
-          return false;
-        }
+      if (dualLeaf != null &&
+          !insertSlotIntoLeafSync(rootId, dualLeaf, owner, path, newSlot)) {
+        return false;
       }
-      // Mid dual-fork: also plant under the near-second mid child.
       if (midAltId != null &&
           midAltPath != null &&
           midAltPage != null &&
@@ -5067,26 +5081,7 @@ class NghGraphEngine {
 
       await ensureInsertRootNav(rootId);
 
-      var headId = state!.firstInternalByRoot[rootId];
-      if (headId.isNone) {
-        final (pPtrs, pMeta) = _partitionManager.allocatePagesBatchSync(
-          NghDataCategory.nav,
-          currentMeta,
-          1,
-        );
-        currentMeta = pMeta;
-        final pPtr = pPtrs.first;
-        headId = NghPageId(pPtr.partitionNo, pPtr.pageNo);
-        final emptyP = NghNavBTreePage(
-          rootCentroidId: rootId,
-          flags: NghNavBTreePage.flagLeafLevel,
-          entries: [],
-        );
-        markInsertNav(headId, emptyP);
-        state.setFirstInternal(rootId, headId);
-      }
-
-      var curId = headId;
+      var curId = ensureRootHead(rootId);
       NghNavBTreePage cur =
           resolveInsertNav(curId) ?? await loadInsertNav(curId);
       final path = <({NghPageId pageId, NghNavBTreePage page, int childIdx})>[];
@@ -5096,135 +5091,31 @@ class NghGraphEngine {
       List<({NghPageId pageId, NghNavBTreePage page, int childIdx})>?
           dualMidPath;
       while (!cur.isLeafLevel) {
-        if (++hop > NghNavBTreePage.maxTreeHops) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message:
-                  'NGH insert descent exceeded maxTreeHops=${NghNavBTreePage.maxTreeHops} '
-                  '(root=$rootId). Refusing to rewrite a mid page as a leaf.',
-            )
-          ]);
-        }
-        if (cur.entries.isEmpty) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message:
-                  'NGH insert mid nav page has no children (root=$rootId, page=$curId).',
-            )
-          ]);
-        }
-        flushPendingBubblesUnder(curId);
-        final top = insertTop2Nav(cur, qLowSimd);
-        final bestIdx = top.bestIdx;
-        final secondIdx = top.secondIdx;
-        final bestScore = top.bestScore;
-        final secondScore = top.secondScore;
-        dualMidChildId = null;
-        dualMidPath = null;
-        if (secondIdx >= 0 && secondScore >= bestScore * dualRatio) {
-          final altId = cur.entries[secondIdx].childPageId;
-          if (!altId.isNone) {
-            dualMidChildId = altId;
-            dualMidPath = [
-              ...path,
-              (pageId: curId, page: cur, childIdx: secondIdx),
-            ];
-          }
-        }
-        final childId = cur.entries[bestIdx].childPageId;
-        if (childId.isNone) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message:
-                  'NGH insert mid entry has no child page (root=$rootId, page=$curId).',
-            )
-          ]);
-        }
-        path.add((pageId: curId, page: cur, childIdx: bestIdx));
-        curId = childId;
-        final next = resolveInsertNav(curId);
-        cur = next ?? await loadInsertNav(curId);
+        final step =
+            selectNextMidStep(rootId, curId, cur, ++hop, path, qLowSimd);
+        dualMidChildId = step.dualMidChildId;
+        dualMidPath = step.dualMidPath;
+        path.add((pageId: curId, page: cur, childIdx: step.bestIdx));
+        curId = step.childId;
+        cur = resolveInsertNav(curId) ?? await loadInsertNav(curId);
       }
 
       if (cur.entries.isEmpty) {
-        flushAllPendingBubbles();
-        final (leafPtrs, leafMeta) = _partitionManager.allocatePagesBatchSync(
-          NghDataCategory.leaf,
-          currentMeta,
-          1,
-        );
-        currentMeta = leafMeta;
-        final leafPtr = leafPtrs.first;
-        final leafId = NghPageId(leafPtr.partitionNo, leafPtr.pageNo);
-        final leafCentroidId = ++state!.nextCentroidId;
-        final leafPage = NghLeafPage(
-          centroidId: leafCentroidId,
-          dimensions: currentMeta.dimensions,
-          slots: <NghLeafSlot>[],
-        )..addSlot(newSlot);
-        appendedPkLocators.putIfAbsent(newSlot.primaryKey, () => []).add(
-              NghPkLocator(
-                centroidId: leafCentroidId,
-                partitionNo: leafPtr.partitionNo,
-                pageNo: leafPtr.pageNo,
-                slotIndex: 0,
-              ),
-            );
-        insertLeaves[leafId] = leafPage;
-        dirtyLeafPages[leafPtr] = leafPage;
-
-        final entry = CentroidBranchEntry(
-          centroidId: leafCentroidId,
-          leafPageId: leafId,
-          leafSlotCount: 1,
-          centroid48D: leafPage.normalizedMean48(),
-        );
-        cur.entries.add(entry);
-        markInsertNav(curId, cur);
-        bubbleSummaryUp(
-          rootId: rootId,
-          childId: curId,
-          childPage: cur,
-          path: path,
-        );
+        plantFirstLeafInEmptyNav(rootId, curId, cur, path, newSlot);
         return;
       }
 
-      CentroidBranchEntry? bestEntry;
-      CentroidBranchEntry? secondEntry;
-      var bestScore = -1e9;
-      var secondScore = -1e9;
       final leafTop = insertTop2Nav(cur, qLowSimd);
-      if (cur.entries.isNotEmpty) {
-        bestEntry = cur.entries[leafTop.bestIdx];
-        bestScore = leafTop.bestScore;
-        if (leafTop.secondIdx >= 0) {
-          secondEntry = cur.entries[leafTop.secondIdx];
-          secondScore = leafTop.secondScore;
-        }
-      }
+      final bestEntry = cur.entries[leafTop.bestIdx];
+      final secondEntry =
+          leafTop.secondIdx >= 0 ? cur.entries[leafTop.secondIdx] : null;
 
       final owner = (pageId: curId, page: cur);
-      await insertSlotIntoLeaf(
-        rootId,
-        bestEntry!,
-        owner,
-        path,
-        newSlot,
-      );
+      await insertSlotIntoLeaf(rootId, bestEntry, owner, path, newSlot);
       if (secondEntry != null &&
           !identical(secondEntry, bestEntry) &&
-          secondScore >= bestScore * dualRatio) {
-        await insertSlotIntoLeaf(
-          rootId,
-          secondEntry,
-          owner,
-          path,
-          newSlot,
-        );
+          leafTop.secondScore >= leafTop.bestScore * dualRatio) {
+        await insertSlotIntoLeaf(rootId, secondEntry, owner, path, newSlot);
       }
       final midAltId = dualMidChildId;
       final midAltPath = dualMidPath;

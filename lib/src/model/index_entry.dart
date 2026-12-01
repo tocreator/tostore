@@ -202,65 +202,6 @@ class IndexBufferEntry {
   static String createUniqueKey(dynamic indexKey, dynamic primaryKey) {
     return '$indexKey|$primaryKey';
   }
-
-  /// Convert to JSON
-  Map<String, dynamic> toJson() {
-    return {
-      'indexKey': indexEntry.indexKey is String ||
-              indexEntry.indexKey is num ||
-              indexEntry.indexKey is bool
-          ? indexEntry.indexKey
-          : indexEntry.indexKey.toString(),
-      'primaryKey': indexEntry.primaryKey is String ||
-              indexEntry.primaryKey is num ||
-              indexEntry.primaryKey is bool
-          ? indexEntry.primaryKey
-          : indexEntry.primaryKey.toString(),
-      'operation': operation.toString().split('.').last,
-      'timestamp': timestamp.toIso8601String(),
-    };
-  }
-
-  /// Create from JSON
-  factory IndexBufferEntry.fromJson(Map<String, dynamic> json) {
-    // We expect primaryKey to be directly in json, or parsed
-    // Try to parse primaryKey
-    dynamic pk = json['primaryKey'];
-    if (pk is String) {
-      // Try to re-parse into typed value if possible
-      pk = IndexEntry._parseKey(pk);
-    }
-
-    // Fallback for recordPointer legacy field?
-    if (pk == null && json['recordPointer'] != null) {
-      // Only if we absolutely have to support converting StoreIndex to PK, but we can't.
-      // So we assume data is clean or migration handled it.
-    }
-
-    return IndexBufferEntry(
-      indexEntry: IndexEntry(
-        indexKey: json['indexKey'],
-        primaryKey: pk,
-      ),
-      operation: _parseOperationType(json['operation'] as String),
-      timestamp: DateTime.parse(json['timestamp'] as String),
-    );
-  }
-
-  /// Parse operation type
-  static BufferOperationType _parseOperationType(String value) {
-    final lowerValue = value.toLowerCase();
-
-    if (lowerValue == 'update') {
-      return BufferOperationType.update;
-    } else if (lowerValue == 'delete') {
-      return BufferOperationType.delete;
-    } else if (lowerValue == 'rewrite') {
-      return BufferOperationType.rewrite;
-    }
-
-    return BufferOperationType.insert;
-  }
 }
 
 /// Index update buffer entry model
@@ -290,27 +231,6 @@ class IndexUpdateBufferEntry {
     final ok = oldKey?.toString() ?? 'null';
     final nk = newKey?.toString() ?? 'null';
     return '$ok=>$nk|${primaryKey.toString()}';
-  }
-
-  Map<String, dynamic> toJson() => {
-        'oldKey': oldKey,
-        'newKey': newKey,
-        'primaryKey': primaryKey.toString(),
-        'timestamp': timestamp.toIso8601String(),
-      };
-
-  factory IndexUpdateBufferEntry.fromJson(Map<String, dynamic> json) {
-    dynamic pk = json['primaryKey'];
-    if (pk is String) {
-      pk = IndexEntry._parseKey(pk);
-    }
-
-    return IndexUpdateBufferEntry(
-      oldKey: json['oldKey'],
-      newKey: json['newKey'],
-      primaryKey: pk,
-      timestamp: DateTime.parse(json['timestamp'] as String),
-    );
   }
 }
 
@@ -433,43 +353,6 @@ class IndexRecordUpdate {
     }
 
     return false;
-  }
-
-  /// Convert to JSON for serialization
-  Map<String, dynamic> toJson() {
-    return {
-      'primaryKey':
-          primaryKey is String || primaryKey is num || primaryKey is bool
-              ? primaryKey
-              : primaryKey.toString(),
-      'newValues': newValues,
-      if (oldValues != null) 'oldValues': oldValues,
-      if (changedFields != null) 'changedFields': changedFields!.toList(),
-      if (timestamp != null) 'timestamp': timestamp!.toIso8601String(),
-    };
-  }
-
-  /// Create from JSON
-  factory IndexRecordUpdate.fromJson(Map<String, dynamic> json) {
-    dynamic pk = json['primaryKey'];
-    if (pk is String) {
-      pk = IndexEntry._parseKey(pk);
-    }
-
-    return IndexRecordUpdate(
-      primaryKey: pk,
-      newValues: Map<String, dynamic>.from(json['newValues'] as Map),
-      oldValues: json.containsKey('oldValues') && json['oldValues'] != null
-          ? Map<String, dynamic>.from(json['oldValues'] as Map)
-          : null,
-      changedFields:
-          json.containsKey('changedFields') && json['changedFields'] != null
-              ? Set<String>.from(json['changedFields'] as List)
-              : null,
-      timestamp: json.containsKey('timestamp') && json['timestamp'] != null
-          ? DateTime.parse(json['timestamp'] as String)
-          : null,
-    );
   }
 
   /// Create a copy with modified fields

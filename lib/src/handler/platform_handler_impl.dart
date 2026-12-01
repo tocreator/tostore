@@ -1,12 +1,18 @@
 import 'dart:async';
-import 'dart:io' if (dart.library.html) '../interface/io_stub.dart';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as path;
 
+import '../core/compute/yield_controller.dart';
 import '../interface/platform_interface.dart';
 import '../handler/logger.dart';
+import '../model/db_exception.dart';
+import '../model/result_status.dart';
+import '../model/result_type.dart';
 import 'system_ffi_helper.dart';
+import 'zip_codec.dart';
 
 /// Native platform implementation
 class PlatformHandlerImpl implements PlatformInterface {
@@ -896,100 +902,730 @@ class PlatformHandlerImpl implements PlatformInterface {
     }
   }
 
-  /// compress directory to ZIP file
-  @override
-  Future<void> compressDirectory(String sourceDir, String targetZip) async {
-    try {
-      // use archive package
-      final encoder = ZipFileEncoder();
-      encoder.create(targetZip);
+  static const int _zipStreamChunkSize = 64 * 1024;
+  static const int _zipInMemoryThreshold = 4 * 1024 * 1024;
+  static final ZLibCodec _rawDeflateCodec = ZLibCodec(raw: true);
 
-      // add directory
-      await encoder.addDirectory(Directory(sourceDir), includeDirName: false);
-      await encoder.close();
-    } catch (e) {
-      Logger.error('compress directory failed', rawError: e);
-      rethrow;
+  static Future<String> _resolveCanonicalDirPath(Directory dir) async {
+    try {
+      return path.normalize(await dir.resolveSymbolicLinks());
+    } catch (_) {
+      return path.normalize(path.absolute(dir.path));
     }
   }
 
-  /// decompress ZIP file to specified directory
+  /// compress directory to ZIP file using native dart:io zlib (zero external deps)
+  @override
+  Future<void> compressDirectory(String sourceDir, String targetZip) async {
+    RandomAccessFile? outRaf;
+    try {
+      final rootDir = Directory(sourceDir);
+      if (!await rootDir.exists()) {
+        throw DbException([
+          GeneralStatus(
+            type: ResultType.sysIoNotFound,
+            message: 'Source directory not found: $sourceDir',
+            target: sourceDir,
+            operation: 'compressDirectory',
+          )
+        ]);
+      }
+
+      final targetFile = File(targetZip);
+      final targetParent = targetFile.parent;
+      if (!await targetParent.exists()) {
+        await targetParent.create(recursive: true);
+      }
+
+      // Resolve symlinks (e.g. macOS/iOS /var -> /private/var) so self-exclusion
+      // and relative path computation remain consistent across all OSes.
+      final canonicalRoot = await _resolveCanonicalDirPath(rootDir);
+      final canonicalTargetParent =
+          await _resolveCanonicalDirPath(targetParent);
+      final canonicalTarget = path.normalize(
+        path.join(canonicalTargetParent, path.basename(targetZip)),
+      );
+
+      outRaf = await targetFile.open(mode: FileMode.write);
+      var completed = false;
+      try {
+        final entries = <ZipEntryMeta>[];
+        int offset = 0;
+        final yieldController = YieldController('zip_compress');
+
+        await for (final entity in Directory(canonicalRoot)
+            .list(recursive: true, followLinks: false)) {
+          final absPath = path.normalize(entity.path);
+          if (path.equals(absPath, canonicalTarget)) continue;
+
+          final relPath = path.relative(absPath, from: canonicalRoot);
+          if (relPath.isEmpty || relPath == '.') continue;
+
+          if (entity is Directory) {
+            final safeDirName = ZipCodec.normalizeAndValidateEntryName(
+              '$relPath/',
+              allowDirectoryTrailingSlash: true,
+            );
+            if (safeDirName.isEmpty) continue;
+            final stat = await entity.stat();
+            final dos = ZipCodec.encodeDosDateTime(stat.modified);
+            final nameBytes = Uint8List.fromList(utf8.encode(safeDirName));
+            final header = ZipCodec.buildLocalFileHeader(
+              nameBytes: nameBytes,
+              compressionMethod: ZipCompressionMethod.store,
+              dosTime: dos.dosTime,
+              dosDate: dos.dosDate,
+              crc32: 0,
+              compressedSize: 0,
+              uncompressedSize: 0,
+            );
+            await outRaf.writeFrom(header);
+            entries.add(ZipEntryMeta(
+              name: safeDirName,
+              compressionMethod: ZipCompressionMethod.store,
+              flags: ZipCodec.flagUtf8,
+              dosTime: dos.dosTime,
+              dosDate: dos.dosDate,
+              crc32: 0,
+              compressedSize: 0,
+              uncompressedSize: 0,
+              localHeaderOffset: offset,
+              isDirectory: true,
+            ));
+            offset += header.length;
+          } else if (entity is File) {
+            final safeName = ZipCodec.normalizeAndValidateEntryName(
+              relPath,
+              allowDirectoryTrailingSlash: false,
+            );
+            final stat = await entity.stat();
+            final dos = ZipCodec.encodeDosDateTime(stat.modified);
+            final nameBytes = Uint8List.fromList(utf8.encode(safeName));
+            final fileSize = stat.size;
+            final localOffset = offset;
+
+            if (fileSize <= _zipInMemoryThreshold) {
+              final rawBytes = await entity.readAsBytes();
+              final crc = ZipCodec.crc32(rawBytes);
+              int method = ZipCompressionMethod.store;
+              Uint8List payload = rawBytes;
+              if (rawBytes.length >= 64) {
+                final deflated = _rawDeflateCodec.encode(rawBytes);
+                if (deflated.length < rawBytes.length) {
+                  method = ZipCompressionMethod.deflate;
+                  payload = deflated is Uint8List
+                      ? deflated
+                      : Uint8List.fromList(deflated);
+                }
+              }
+              final header = ZipCodec.buildLocalFileHeader(
+                nameBytes: nameBytes,
+                compressionMethod: method,
+                dosTime: dos.dosTime,
+                dosDate: dos.dosDate,
+                crc32: crc,
+                compressedSize: payload.length,
+                uncompressedSize: rawBytes.length,
+              );
+              await outRaf.writeFrom(header);
+              if (payload.isNotEmpty) {
+                await outRaf.writeFrom(payload);
+              }
+              entries.add(ZipEntryMeta(
+                name: safeName,
+                compressionMethod: method,
+                flags: ZipCodec.flagUtf8,
+                dosTime: dos.dosTime,
+                dosDate: dos.dosDate,
+                crc32: crc,
+                compressedSize: payload.length,
+                uncompressedSize: rawBytes.length,
+                localHeaderOffset: localOffset,
+                isDirectory: false,
+              ));
+              offset += header.length + payload.length;
+            } else {
+              // Streaming raw-deflate for large files to keep memory bounded.
+              // Leave generous margin below 4 GB so incompressible deflate
+              // expansion never forces a header size mismatch after streaming.
+              final forceZip64 = fileSize >= 0xF0000000;
+              final placeholder = ZipCodec.buildLocalFileHeader(
+                nameBytes: nameBytes,
+                compressionMethod: ZipCompressionMethod.deflate,
+                dosTime: dos.dosTime,
+                dosDate: dos.dosDate,
+                crc32: 0,
+                compressedSize: 0,
+                uncompressedSize: fileSize,
+                forceZip64: forceZip64,
+              );
+              await outRaf.writeFrom(placeholder);
+              offset += placeholder.length;
+
+              int crc = 0;
+              int compressedLen = 0;
+              int uncompressedLen = 0;
+              bool processedAny = false;
+              final filter = RawZLibFilter.deflateFilter(raw: true);
+              final inRaf = await entity.open(mode: FileMode.read);
+              final buf = Uint8List(_zipStreamChunkSize);
+              try {
+                while (true) {
+                  final n = await inRaf.readInto(buf);
+                  if (n <= 0) break;
+                  processedAny = true;
+                  crc = ZipCodec.crc32(buf, 0, n, crc);
+                  uncompressedLen += n;
+                  filter.process(buf, 0, n);
+                  List<int>? outChunk;
+                  while ((outChunk = filter.processed(flush: false)) != null) {
+                    if (outChunk!.isNotEmpty) {
+                      await outRaf.writeFrom(outChunk);
+                      compressedLen += outChunk.length;
+                    }
+                  }
+                  final y = yieldController.maybeYield();
+                  if (y != null) await y;
+                }
+                if (!processedAny) {
+                  filter.process(const <int>[], 0, 0);
+                }
+                List<int>? finalChunk;
+                while ((finalChunk = filter.processed(end: true)) != null) {
+                  if (finalChunk!.isNotEmpty) {
+                    await outRaf.writeFrom(finalChunk);
+                    compressedLen += finalChunk.length;
+                  }
+                }
+              } finally {
+                await inRaf.close();
+              }
+
+              final finalHeader = ZipCodec.buildLocalFileHeader(
+                nameBytes: nameBytes,
+                compressionMethod: ZipCompressionMethod.deflate,
+                dosTime: dos.dosTime,
+                dosDate: dos.dosDate,
+                crc32: crc,
+                compressedSize: compressedLen,
+                uncompressedSize: uncompressedLen,
+                forceZip64: forceZip64,
+              );
+              if (finalHeader.length != placeholder.length) {
+                throw DbException([
+                  GeneralStatus(
+                    type: ResultType.sysIoGeneric,
+                    message:
+                        'ZIP64 header size mismatch during streaming write',
+                    target: safeName,
+                    operation: 'compressDirectory',
+                  )
+                ]);
+              }
+              offset += compressedLen;
+              await outRaf.setPosition(localOffset);
+              await outRaf.writeFrom(finalHeader);
+              await outRaf.setPosition(offset);
+
+              entries.add(ZipEntryMeta(
+                name: safeName,
+                compressionMethod: ZipCompressionMethod.deflate,
+                flags: ZipCodec.flagUtf8,
+                dosTime: dos.dosTime,
+                dosDate: dos.dosDate,
+                crc32: crc,
+                compressedSize: compressedLen,
+                uncompressedSize: uncompressedLen,
+                localHeaderOffset: localOffset,
+                isDirectory: false,
+              ));
+            }
+          }
+
+          final y = yieldController.maybeYield();
+          if (y != null) await y;
+        }
+
+        final cdAndEocd =
+            ZipCodec.buildCentralDirectoryAndEocd(entries, offset);
+        await outRaf.writeFrom(cdAndEocd);
+        await outRaf.flush();
+        completed = true;
+      } finally {
+        final rafToClose = outRaf;
+        outRaf = null;
+        await rafToClose.close();
+        if (!completed) {
+          try {
+            if (await targetFile.exists()) {
+              await targetFile.delete();
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (e) {
+      Logger.error('compress directory failed', rawError: e);
+      if (e is DbException) rethrow;
+      throw DbException([
+        GeneralStatus(
+          type: ResultType.sysIoGeneric,
+          message: 'Failed to compress directory $sourceDir: $e',
+          target: sourceDir,
+          operation: 'compressDirectory',
+        )
+      ]);
+    } finally {
+      final rafToClose = outRaf;
+      outRaf = null;
+      await rafToClose?.close();
+    }
+  }
+
+  /// Read and parse Central Directory entries using bounded tail + CD I/O.
+  Future<List<ZipEntryMeta>> _readZipCentralDirectory(
+      RandomAccessFile raf) async {
+    final fileLen = await raf.length();
+    if (fileLen < 22) {
+      throw DbException([
+        GeneralStatus(
+          type: ResultType.sysIoGeneric,
+          message: 'ZIP file too small: $fileLen bytes',
+          operation: 'readZipCentralDirectory',
+        )
+      ]);
+    }
+    final tailLen = fileLen < ZipCodec.maxEocdSearchWindow
+        ? fileLen
+        : ZipCodec.maxEocdSearchWindow;
+    final tailStart = fileLen - tailLen;
+    await raf.setPosition(tailStart);
+    final tailBytes = await raf.read(tailLen);
+    if (tailBytes.length != tailLen) {
+      throw DbException([
+        GeneralStatus(
+          type: ResultType.sysIoGeneric,
+          message: 'Truncated read while locating ZIP EOCD',
+          operation: 'readZipCentralDirectory',
+        )
+      ]);
+    }
+    final located = ZipCodec.parseEocdOrLocateZip64(
+      tailBytes,
+      fileLen,
+      tailStartOffset: tailStart,
+    );
+    final ZipEocd eocd;
+    if (located.eocd != null) {
+      eocd = located.eocd!;
+    } else {
+      final z64Offset = located.zip64EocdOffset!;
+      await raf.setPosition(z64Offset);
+      final z64Bytes = await raf.read(56);
+      eocd = ZipCodec.parseZip64EocdRecord(z64Bytes, fileLen);
+    }
+    if (eocd.entryCount == 0) {
+      return const [];
+    }
+    if (eocd.centralDirSize == 0) {
+      throw DbException([
+        GeneralStatus(
+          type: ResultType.sysIoGeneric,
+          message:
+              'Corrupted ZIP EOCD: entryCount=${eocd.entryCount} with empty Central Directory',
+          operation: 'readZipCentralDirectory',
+        )
+      ]);
+    }
+    await raf.setPosition(eocd.centralDirOffset);
+    final cdBytes = await raf.read(eocd.centralDirSize);
+    if (cdBytes.length != eocd.centralDirSize) {
+      throw DbException([
+        GeneralStatus(
+          type: ResultType.sysIoGeneric,
+          message: 'Truncated read while loading ZIP Central Directory',
+          operation: 'readZipCentralDirectory',
+        )
+      ]);
+    }
+    return ZipCodec.parseCentralDirectory(
+      cdBytes,
+      eocd.entryCount,
+      fileLength: fileLen,
+    );
+  }
+
+  /// Verify every existing ancestor along [dirPath] stays inside
+  /// [canonicalTargetRoot] before calling `Directory.create(recursive: true)`,
+  /// preventing directory creation through a pre-existing symlink escape.
+  Future<void> _ensureSafeExtractDir(
+    String dirPath,
+    String canonicalTargetRoot,
+    String zipPath,
+    String entryName,
+  ) async {
+    var probe = path.normalize(dirPath);
+    while (!path.equals(probe, canonicalTargetRoot)) {
+      if (!path.isWithin(canonicalTargetRoot, probe)) {
+        throw DbException([
+          GeneralStatus(
+            type: ResultType.sysIoGeneric,
+            message: 'Symlink escape detected while extracting: $entryName',
+            target: zipPath,
+            operation: 'extractZip',
+          )
+        ]);
+      }
+      if (await FileSystemEntity.isLink(probe)) {
+        throw DbException([
+          GeneralStatus(
+            type: ResultType.sysIoGeneric,
+            message: 'Refusing to traverse symlink directory: $entryName',
+            target: zipPath,
+            operation: 'extractZip',
+          )
+        ]);
+      }
+      final probeDir = Directory(probe);
+      if (await probeDir.exists()) {
+        final realProbe = await _resolveCanonicalDirPath(probeDir);
+        if (!path.equals(realProbe, canonicalTargetRoot) &&
+            !path.isWithin(canonicalTargetRoot, realProbe)) {
+          throw DbException([
+            GeneralStatus(
+              type: ResultType.sysIoGeneric,
+              message: 'Symlink escape detected while extracting: $entryName',
+              target: zipPath,
+              operation: 'extractZip',
+            )
+          ]);
+        }
+        break;
+      }
+      final parent = path.dirname(probe);
+      if (parent == probe) break;
+      probe = parent;
+    }
+
+    final targetDir = Directory(dirPath);
+    if (!await targetDir.exists()) {
+      await targetDir.create(recursive: true);
+    }
+    final realDir = await _resolveCanonicalDirPath(targetDir);
+    if (!path.equals(realDir, canonicalTargetRoot) &&
+        !path.isWithin(canonicalTargetRoot, realDir)) {
+      throw DbException([
+        GeneralStatus(
+          type: ResultType.sysIoGeneric,
+          message: 'Symlink escape detected while extracting: $entryName',
+          target: zipPath,
+          operation: 'extractZip',
+        )
+      ]);
+    }
+  }
+
+  /// decompress ZIP file to specified directory with streaming zlib & CRC32 verify
   @override
   Future<void> extractZip(String zipPath, String targetDir) async {
+    RandomAccessFile? raf;
     try {
+      final zipFile = File(zipPath);
+      if (!await zipFile.exists()) {
+        throw DbException([
+          GeneralStatus(
+            type: ResultType.sysIoNotFound,
+            message: 'ZIP file not found: $zipPath',
+            target: zipPath,
+            operation: 'extractZip',
+          )
+        ]);
+      }
+
       final directory = Directory(targetDir);
       if (!await directory.exists()) {
         await directory.create(recursive: true);
       }
+      final canonicalTargetRoot = await _resolveCanonicalDirPath(directory);
 
-      await extractFileToDisk(zipPath, targetDir);
-    } catch (e) {
-      Logger.error('decompress ZIP file failed', rawError: e);
+      raf = await zipFile.open(mode: FileMode.read);
+      final fileLen = await raf.length();
+      final entries = await _readZipCentralDirectory(raf);
+      final yieldController = YieldController('zip_extract');
+      final readBuf = Uint8List(_zipStreamChunkSize);
+      final headerBuf = Uint8List(30);
 
-      // try alternative decompression method
-      try {
-        final bytes = await File(zipPath).readAsBytes();
-        final archive = ZipDecoder().decodeBytes(bytes);
+      for (int i = 0; i < entries.length; i++) {
+        final entry = entries[i];
+        final segments =
+            entry.name.split('/').where((s) => s.isNotEmpty).toList();
+        if (segments.isEmpty) continue;
+        final outPath = path.joinAll([canonicalTargetRoot, ...segments]);
+        final normalizedOutPath = path.normalize(outPath);
+        if (!path.isWithin(canonicalTargetRoot, normalizedOutPath)) {
+          throw DbException([
+            GeneralStatus(
+              type: ResultType.sysIoGeneric,
+              message: 'Zip Slip path traversal detected: ${entry.name}',
+              target: zipPath,
+              operation: 'extractZip',
+            )
+          ]);
+        }
 
-        for (final file in archive) {
-          final filename = file.name;
-          if (file.isFile) {
-            final data = file.content as List<int>;
-            final outFile = File('$targetDir/$filename');
-            await outFile.parent.create(recursive: true);
-            await outFile.writeAsBytes(data);
+        if (entry.isDirectory) {
+          await _ensureSafeExtractDir(
+            normalizedOutPath,
+            canonicalTargetRoot,
+            zipPath,
+            entry.name,
+          );
+          final yDir = yieldController.maybeYield();
+          if (yDir != null) await yDir;
+          continue;
+        }
+
+        final outFile = File(normalizedOutPath);
+        final parentDir = outFile.parent;
+        await _ensureSafeExtractDir(
+          parentDir.path,
+          canonicalTargetRoot,
+          zipPath,
+          entry.name,
+        );
+        if (await FileSystemEntity.isLink(normalizedOutPath)) {
+          throw DbException([
+            GeneralStatus(
+              type: ResultType.sysIoGeneric,
+              message:
+                  'Refusing to overwrite symlink at target path: ${entry.name}',
+              target: zipPath,
+              operation: 'extractZip',
+            )
+          ]);
+        }
+
+        if (entry.localHeaderOffset < 0 ||
+            entry.localHeaderOffset > fileLen - 30) {
+          throw DbException([
+            GeneralStatus(
+              type: ResultType.sysIoGeneric,
+              message: 'Invalid ZIP local header offset for ${entry.name}',
+              target: zipPath,
+              operation: 'extractZip',
+            )
+          ]);
+        }
+        await raf.setPosition(entry.localHeaderOffset);
+        final hdrRead = await raf.readInto(headerBuf);
+        if (hdrRead < 30) {
+          throw DbException([
+            GeneralStatus(
+              type: ResultType.sysIoGeneric,
+              message: 'Truncated ZIP local header for ${entry.name}',
+              target: zipPath,
+              operation: 'extractZip',
+            )
+          ]);
+        }
+        final dataOffset =
+            ZipCodec.resolveLocalDataOffset(headerBuf, entry.localHeaderOffset);
+        if (dataOffset < 0 ||
+            entry.compressedSize < 0 ||
+            dataOffset > fileLen ||
+            entry.compressedSize > fileLen - dataOffset) {
+          throw DbException([
+            GeneralStatus(
+              type: ResultType.sysIoGeneric,
+              message: 'Truncated ZIP entry payload for ${entry.name}',
+              target: zipPath,
+              operation: 'extractZip',
+            )
+          ]);
+        }
+
+        await raf.setPosition(dataOffset);
+        final outRaf = await outFile.open(mode: FileMode.write);
+        int crc = 0;
+        int written = 0;
+        var entryValid = false;
+        try {
+          if (entry.compressionMethod == ZipCompressionMethod.store) {
+            int remaining = entry.compressedSize;
+            while (remaining > 0) {
+              final toRead = remaining < _zipStreamChunkSize
+                  ? remaining
+                  : _zipStreamChunkSize;
+              final n = await raf.readInto(readBuf, 0, toRead);
+              if (n <= 0) break;
+              written += n;
+              if (written > entry.uncompressedSize) {
+                throw DbException([
+                  GeneralStatus(
+                    type: ResultType.sysIoGeneric,
+                    message:
+                        'ZIP entry ${entry.name} exceeded declared uncompressed size (${entry.uncompressedSize})',
+                    target: zipPath,
+                    operation: 'extractZip',
+                  )
+                ]);
+              }
+              crc = ZipCodec.crc32(readBuf, 0, n, crc);
+              await outRaf.writeFrom(readBuf, 0, n);
+              remaining -= n;
+              final y = yieldController.maybeYield();
+              if (y != null) await y;
+            }
+          } else if (entry.compressionMethod == ZipCompressionMethod.deflate) {
+            try {
+              final filter = RawZLibFilter.inflateFilter(raw: true);
+              int remaining = entry.compressedSize;
+              while (remaining > 0) {
+                final toRead = remaining < _zipStreamChunkSize
+                    ? remaining
+                    : _zipStreamChunkSize;
+                final n = await raf.readInto(readBuf, 0, toRead);
+                if (n <= 0) break;
+                remaining -= n;
+                filter.process(readBuf, 0, n);
+                List<int>? outChunk;
+                while ((outChunk = filter.processed(flush: false)) != null) {
+                  if (outChunk!.isNotEmpty) {
+                    written += outChunk.length;
+                    if (written > entry.uncompressedSize) {
+                      throw DbException([
+                        GeneralStatus(
+                          type: ResultType.sysIoGeneric,
+                          message:
+                              'ZIP entry ${entry.name} exceeded declared uncompressed size (${entry.uncompressedSize})',
+                          target: zipPath,
+                          operation: 'extractZip',
+                        )
+                      ]);
+                    }
+                    final bytes = outChunk is Uint8List
+                        ? outChunk
+                        : Uint8List.fromList(outChunk);
+                    crc = ZipCodec.crc32(bytes, 0, bytes.length, crc);
+                    await outRaf.writeFrom(bytes);
+                  }
+                }
+                final y = yieldController.maybeYield();
+                if (y != null) await y;
+              }
+              List<int>? finalChunk;
+              while ((finalChunk = filter.processed(end: true)) != null) {
+                if (finalChunk!.isNotEmpty) {
+                  written += finalChunk.length;
+                  if (written > entry.uncompressedSize) {
+                    throw DbException([
+                      GeneralStatus(
+                        type: ResultType.sysIoGeneric,
+                        message:
+                            'ZIP entry ${entry.name} exceeded declared uncompressed size (${entry.uncompressedSize})',
+                        target: zipPath,
+                        operation: 'extractZip',
+                      )
+                    ]);
+                  }
+                  final bytes = finalChunk is Uint8List
+                      ? finalChunk
+                      : Uint8List.fromList(finalChunk);
+                  crc = ZipCodec.crc32(bytes, 0, bytes.length, crc);
+                  await outRaf.writeFrom(bytes);
+                }
+              }
+            } catch (e) {
+              if (e is DbException) rethrow;
+              throw DbException([
+                GeneralStatus(
+                  type: ResultType.sysIoGeneric,
+                  message: 'Corrupt ZIP deflate stream for ${entry.name}: $e',
+                  target: zipPath,
+                  operation: 'extractZip',
+                )
+              ]);
+            }
           } else {
-            await Directory('$targetDir/$filename').create(recursive: true);
+            throw DbException([
+              GeneralStatus(
+                type: ResultType.sysIoGeneric,
+                message:
+                    'Unsupported ZIP compression method ${entry.compressionMethod} for ${entry.name}',
+                target: zipPath,
+                operation: 'extractZip',
+              )
+            ]);
+          }
+          await outRaf.flush();
+          if (written != entry.uncompressedSize || crc != entry.crc32) {
+            throw DbException([
+              GeneralStatus(
+                type: ResultType.sysIoGeneric,
+                message:
+                    'ZIP integrity mismatch for ${entry.name} (size $written/${entry.uncompressedSize}, crc $crc/${entry.crc32})',
+                target: zipPath,
+                operation: 'extractZip',
+              )
+            ]);
+          }
+          entryValid = true;
+        } finally {
+          await outRaf.close();
+          if (!entryValid) {
+            try {
+              if (await outFile.exists()) {
+                await outFile.delete();
+              }
+            } catch (_) {}
           }
         }
-      } catch (fallbackError) {
-        Logger.error(
-            'alternative decompression method also failed: $fallbackError',
-            rawError: e);
-        rethrow;
+
+        final y = yieldController.maybeYield();
+        if (y != null) await y;
       }
+    } catch (e) {
+      Logger.error('decompress ZIP file failed', rawError: e);
+      if (e is DbException) rethrow;
+      throw DbException([
+        GeneralStatus(
+          type: ResultType.sysIoGeneric,
+          message: 'Failed to extract ZIP file $zipPath: $e',
+          target: zipPath,
+          operation: 'extractZip',
+        )
+      ]);
+    } finally {
+      await raf?.close();
     }
   }
 
-  /// Verify if a ZIP file is valid and optionally check if it contains a specific file
+  /// Verify if a ZIP file is valid and optionally check if it contains a specific file.
+  /// Reads only EOCD + Central Directory without decompressing entry payloads.
   @override
   Future<bool> verifyZipFile(String zipPath, {String? requiredFile}) async {
+    RandomAccessFile? raf;
     try {
-      // Check if file exists
       final file = File(zipPath);
       if (!await file.exists()) {
         Logger.warn('ZIP file does not exist: $zipPath');
         return false;
       }
 
-      // Read file bytes
-      final bytes = await file.readAsBytes();
-      if (bytes.isEmpty) {
-        Logger.warn('ZIP file is empty: $zipPath');
+      raf = await file.open(mode: FileMode.read);
+      final entries = await _readZipCentralDirectory(raf);
+
+      if (requiredFile != null &&
+          !ZipCodec.containsFile(entries, requiredFile)) {
+        Logger.warn('Required file not found in ZIP: $requiredFile');
         return false;
       }
 
-      // Attempt to decode the ZIP file
-      try {
-        final archive = ZipDecoder().decodeBytes(bytes);
-
-        // If a specific file is required, check for its existence
-        if (requiredFile != null) {
-          final hasRequiredFile = archive.findFile(requiredFile) != null;
-          if (!hasRequiredFile) {
-            Logger.warn('Required file not found in ZIP: $requiredFile');
-            return false;
-          }
-        }
-
-        return true;
-      } catch (decodeError) {
-        Logger.error('Failed to decode ZIP file', rawError: decodeError);
-        return false;
-      }
+      return true;
     } catch (e) {
       Logger.error('Error verifying ZIP file', rawError: e);
       return false;
+    } finally {
+      await raf?.close();
     }
   }
 }

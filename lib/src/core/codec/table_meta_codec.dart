@@ -8,9 +8,12 @@ import '../../model/table_meta.dart';
 import '../../model/table_schema.dart';
 import '../../handler/binary_codec.dart';
 import '../../handler/binary_map_codec.dart';
+import 'schema_binary_codec.dart';
 
-/// Stable field IDs for TableSchema binary encoding. Reserved: 20..127.
-abstract final class TableSchemaFieldId {
+/// Stable field IDs for TableMeta's TableSchema binary encoding.
+/// Note: IDs 8..11 differ from [TableSchemaFieldId] in [SchemaBinaryCodec];
+/// kept verbatim for on-disk wire compatibility.
+abstract final class _TableMetaSchemaFieldId {
   static const int name = 1;
   static const int primaryKeyConfig = 2;
   static const int fields = 3;
@@ -26,7 +29,10 @@ abstract final class TableSchemaFieldId {
   static const int capacityConfig = 13;
 }
 
-abstract final class FieldSchemaFieldId {
+/// Stable field IDs for TableMeta's FieldSchema binary encoding.
+/// Note: IDs 13..14 and dynamic value encoding differ from [FieldSchemaFieldId]
+/// in [SchemaBinaryCodec]; kept verbatim for on-disk wire compatibility.
+abstract final class _TableMetaFieldSchemaFieldId {
   static const int name = 1;
   static const int type = 2;
   static const int nullable = 3;
@@ -41,83 +47,6 @@ abstract final class FieldSchemaFieldId {
   static const int fieldId = 12;
   static const int defaultValueType = 13;
   static const int vectorConfig = 14;
-}
-
-abstract final class IndexSchemaFieldId {
-  static const int indexName = 1;
-  static const int fields = 2;
-  static const int unique = 3;
-  static const int type = 4;
-  static const int vectorConfig = 5;
-  static const int indexUid = 6;
-  static const int textConfig = 7;
-}
-
-abstract final class TextIndexConfigFieldId {
-  static const int emitCjkUnigrams = 1;
-  static const int foldDiacritics = 2;
-}
-
-abstract final class PrimaryKeyConfigFieldId {
-  static const int name = 1;
-  static const int type = 2;
-  static const int sequentialConfig = 3;
-  static const int isOrdered = 4;
-  static const int fromFieldId = 5;
-}
-
-abstract final class SequentialIdConfigFieldId {
-  static const int initialValue = 1;
-  static const int increment = 2;
-  static const int useRandomIncrement = 3;
-}
-
-abstract final class ForeignKeySchemaFieldId {
-  static const int name = 1;
-  static const int fields = 2;
-  static const int referencedTable = 3;
-  static const int referencedFields = 4;
-  static const int onDelete = 5;
-  static const int onUpdate = 6;
-  static const int autoCreateIndex = 7;
-  static const int enabled = 8;
-  static const int comment = 9;
-}
-
-abstract final class TableTtlConfigFieldId {
-  static const int ttlMs = 1;
-  static const int sourceField = 2;
-}
-
-abstract final class CapacityConfigFieldId {
-  static const int maxEntries = 1;
-  static const int maxBytes = 2;
-  static const int policy = 3;
-  static const int evictRatio = 4;
-  static const int sourceField = 5;
-}
-
-abstract final class VectorFieldConfigFieldId {
-  static const int dimensions = 1;
-}
-
-abstract final class VectorIndexConfigFieldId {
-  static const int indexType = 1;
-  static const int distanceMetric = 2;
-}
-
-abstract final class FieldStorageLayoutFieldId {
-  static const int version = 1;
-  static const int nextSlotId = 2;
-  static const int slots = 3;
-}
-
-abstract final class FieldStorageSlotFieldId {
-  static const int slotId = 1;
-  static const int fieldId = 2;
-  static const int fieldName = 3;
-  static const int typeIndex = 4;
-  static const int deleted = 5;
 }
 
 /// Dynamic default-value wire types for FieldSchema.defaultValue.
@@ -153,64 +82,66 @@ final class TableMetaCodec {
   }
 
   static void _writeTableSchema(BinaryWriter w, TableSchema schema) {
-    w.writeFieldTag(TableSchemaFieldId.name, WireType.lengthDelimited);
+    w.writeFieldTag(_TableMetaSchemaFieldId.name, WireType.lengthDelimited);
     w.writeString(schema.name);
 
-    w.writeMessage(TableSchemaFieldId.primaryKeyConfig, (sw) {
-      _writePrimaryKeyConfig(sw, schema.primaryKeyConfig);
+    w.writeMessage(_TableMetaSchemaFieldId.primaryKeyConfig, (sw) {
+      SchemaBinaryCodec.writePrimaryKeyConfig(sw, schema.primaryKeyConfig);
     });
 
     for (final f in schema.fields) {
-      w.writeMessage(TableSchemaFieldId.fields, (sw) {
+      w.writeMessage(_TableMetaSchemaFieldId.fields, (sw) {
         _writeFieldSchema(sw, f);
       });
     }
     for (final i in schema.indexes) {
-      w.writeMessage(TableSchemaFieldId.indexes, (sw) {
-        _writeIndexSchema(sw, i);
+      w.writeMessage(_TableMetaSchemaFieldId.indexes, (sw) {
+        SchemaBinaryCodec.writeIndexSchema(sw, i);
       });
     }
     for (final fk in schema.foreignKeys) {
-      w.writeMessage(TableSchemaFieldId.foreignKeys, (sw) {
-        _writeForeignKeySchema(sw, fk);
+      w.writeMessage(_TableMetaSchemaFieldId.foreignKeys, (sw) {
+        SchemaBinaryCodec.writeForeignKeySchema(sw, fk);
       });
     }
 
     if (schema.isGlobal) {
-      w.writeFieldTag(TableSchemaFieldId.isGlobal, WireType.varint);
+      w.writeFieldTag(_TableMetaSchemaFieldId.isGlobal, WireType.varint);
       w.writeBool(true);
     }
     if (schema.tableId != null) {
-      w.writeFieldTag(TableSchemaFieldId.tableId, WireType.lengthDelimited);
+      w.writeFieldTag(
+          _TableMetaSchemaFieldId.tableId, WireType.lengthDelimited);
       w.writeString(schema.tableId!);
     }
     if (schema.tableUid.isNotEmpty) {
-      w.writeFieldTag(TableSchemaFieldId.tableUid, WireType.lengthDelimited);
+      w.writeFieldTag(
+          _TableMetaSchemaFieldId.tableUid, WireType.lengthDelimited);
       w.writeString(schema.tableUid.value);
     }
     if (schema.schemaVersion != null) {
       w.writeFieldTag(
-          TableSchemaFieldId.schemaVersion, WireType.lengthDelimited);
+          _TableMetaSchemaFieldId.schemaVersion, WireType.lengthDelimited);
       w.writeString(schema.schemaVersion!);
     }
     if (schema.isSystemTable) {
-      w.writeFieldTag(TableSchemaFieldId.isSystemTable, WireType.varint);
+      w.writeFieldTag(_TableMetaSchemaFieldId.isSystemTable, WireType.varint);
       w.writeBool(true);
     }
     if (schema.ttlConfig != null) {
-      w.writeMessage(TableSchemaFieldId.ttlConfig, (sw) {
-        _writeTtlConfig(sw, schema.ttlConfig!);
+      w.writeMessage(_TableMetaSchemaFieldId.ttlConfig, (sw) {
+        SchemaBinaryCodec.writeTableTtlConfig(sw, schema.ttlConfig!);
       });
     }
     if (schema.capacityConfig != null) {
-      w.writeMessage(TableSchemaFieldId.capacityConfig, (sw) {
-        _writeCapacityConfig(sw, schema.capacityConfig!);
+      w.writeMessage(_TableMetaSchemaFieldId.capacityConfig, (sw) {
+        SchemaBinaryCodec.writeCapacityConfig(sw, schema.capacityConfig!);
       });
     }
     if (schema.autoIndexes != null) {
       for (final i in schema.autoIndexes!) {
-        w.writeMessage(TableSchemaFieldId.autoIndexes, (sw) {
-          _writeIndexSchema(sw, i);
+        w.writeMessage(_TableMetaSchemaFieldId.autoIndexes, (sw) {
+          SchemaBinaryCodec.writeIndexSchema(sw, i);
         });
       }
     }
@@ -234,58 +165,58 @@ final class TableMetaCodec {
     while (!r.isEOF) {
       final (fieldId, wireType) = r.readFieldTag();
       switch (fieldId) {
-        case TableSchemaFieldId.name:
+        case _TableMetaSchemaFieldId.name:
           name = r.readString();
           break;
-        case TableSchemaFieldId.primaryKeyConfig:
+        case _TableMetaSchemaFieldId.primaryKeyConfig:
           r.readMessage((sr, _) {
-            pk = _readPrimaryKeyConfig(sr);
+            pk = SchemaBinaryCodec.readPrimaryKeyConfig(sr);
           });
           break;
-        case TableSchemaFieldId.fields:
+        case _TableMetaSchemaFieldId.fields:
           r.readMessage((sr, _) {
             fields.add(_readFieldSchema(sr));
           });
           break;
-        case TableSchemaFieldId.indexes:
+        case _TableMetaSchemaFieldId.indexes:
           r.readMessage((sr, _) {
-            indexes.add(_readIndexSchema(sr));
+            indexes.add(SchemaBinaryCodec.readIndexSchema(sr));
           });
           break;
-        case TableSchemaFieldId.foreignKeys:
+        case _TableMetaSchemaFieldId.foreignKeys:
           r.readMessage((sr, _) {
-            foreignKeys.add(_readForeignKeySchema(sr));
+            foreignKeys.add(SchemaBinaryCodec.readForeignKeySchema(sr));
           });
           break;
-        case TableSchemaFieldId.isGlobal:
+        case _TableMetaSchemaFieldId.isGlobal:
           isGlobal = r.readBool();
           break;
-        case TableSchemaFieldId.tableId:
+        case _TableMetaSchemaFieldId.tableId:
           tableId = r.readString();
           break;
-        case TableSchemaFieldId.tableUid:
+        case _TableMetaSchemaFieldId.tableUid:
           tableUid = TableUid(r.readString());
           break;
-        case TableSchemaFieldId.schemaVersion:
+        case _TableMetaSchemaFieldId.schemaVersion:
           schemaVersion = r.readString();
           break;
-        case TableSchemaFieldId.isSystemTable:
+        case _TableMetaSchemaFieldId.isSystemTable:
           isSystemTable = r.readBool();
           break;
-        case TableSchemaFieldId.ttlConfig:
+        case _TableMetaSchemaFieldId.ttlConfig:
           r.readMessage((sr, _) {
-            ttlConfig = _readTtlConfig(sr);
+            ttlConfig = SchemaBinaryCodec.readTableTtlConfig(sr);
           });
           break;
-        case TableSchemaFieldId.capacityConfig:
+        case _TableMetaSchemaFieldId.capacityConfig:
           r.readMessage((sr, _) {
-            capacityConfig = _readCapacityConfig(sr);
+            capacityConfig = SchemaBinaryCodec.readCapacityConfig(sr);
           });
           break;
-        case TableSchemaFieldId.autoIndexes:
+        case _TableMetaSchemaFieldId.autoIndexes:
           autoIndexes ??= <IndexSchema>[];
           r.readMessage((sr, _) {
-            autoIndexes!.add(_readIndexSchema(sr));
+            autoIndexes!.add(SchemaBinaryCodec.readIndexSchema(sr));
           });
           break;
         default:
@@ -293,7 +224,7 @@ final class TableMetaCodec {
       }
     }
 
-    return TableSchema(
+    return TableSchema.rehydrate(
       name: name,
       primaryKeyConfig: pk,
       fields: fields,
@@ -303,7 +234,6 @@ final class TableMetaCodec {
       tableId: tableId,
       ttlConfig: ttlConfig,
       capacityConfig: capacityConfig,
-    ).copyWith(
       tableUid: tableUid,
       schemaVersion: schemaVersion,
       isSystemTable: isSystemTable,
@@ -314,58 +244,63 @@ final class TableMetaCodec {
   // -- FieldSchema ----------------------------------------------------------
 
   static void _writeFieldSchema(BinaryWriter w, FieldSchema f) {
-    w.writeFieldTag(FieldSchemaFieldId.name, WireType.lengthDelimited);
+    w.writeFieldTag(
+        _TableMetaFieldSchemaFieldId.name, WireType.lengthDelimited);
     w.writeString(f.name);
-    w.writeFieldTag(FieldSchemaFieldId.type, WireType.varint);
+    w.writeFieldTag(_TableMetaFieldSchemaFieldId.type, WireType.varint);
     w.writeVarint(f.type.index);
     if (!f.nullable) {
-      w.writeFieldTag(FieldSchemaFieldId.nullable, WireType.varint);
+      w.writeFieldTag(_TableMetaFieldSchemaFieldId.nullable, WireType.varint);
       w.writeBool(false);
     }
     if (f.defaultValue != null) {
-      w.writeMessage(FieldSchemaFieldId.defaultValue, (sw) {
+      w.writeMessage(_TableMetaFieldSchemaFieldId.defaultValue, (sw) {
         _writeDynValue(sw, f.defaultValue);
       });
     }
     if (f.unique) {
-      w.writeFieldTag(FieldSchemaFieldId.unique, WireType.varint);
+      w.writeFieldTag(_TableMetaFieldSchemaFieldId.unique, WireType.varint);
       w.writeBool(true);
     }
     if (f.createIndex) {
-      w.writeFieldTag(FieldSchemaFieldId.createIndex, WireType.varint);
+      w.writeFieldTag(
+          _TableMetaFieldSchemaFieldId.createIndex, WireType.varint);
       w.writeBool(true);
     }
     if (f.maxLength != null) {
-      w.writeFieldTag(FieldSchemaFieldId.maxLength, WireType.varint);
+      w.writeFieldTag(_TableMetaFieldSchemaFieldId.maxLength, WireType.varint);
       w.writeVarint(f.maxLength!);
     }
     if (f.minLength != null) {
-      w.writeFieldTag(FieldSchemaFieldId.minLength, WireType.varint);
+      w.writeFieldTag(_TableMetaFieldSchemaFieldId.minLength, WireType.varint);
       w.writeVarint(f.minLength!);
     }
     if (f.minValue != null) {
-      w.writeFieldTag(FieldSchemaFieldId.minValue, WireType.fixed64);
+      w.writeFieldTag(_TableMetaFieldSchemaFieldId.minValue, WireType.fixed64);
       w.writeDouble(f.minValue!.toDouble());
     }
     if (f.maxValue != null) {
-      w.writeFieldTag(FieldSchemaFieldId.maxValue, WireType.fixed64);
+      w.writeFieldTag(_TableMetaFieldSchemaFieldId.maxValue, WireType.fixed64);
       w.writeDouble(f.maxValue!.toDouble());
     }
     if (f.comment != null) {
-      w.writeFieldTag(FieldSchemaFieldId.comment, WireType.lengthDelimited);
+      w.writeFieldTag(
+          _TableMetaFieldSchemaFieldId.comment, WireType.lengthDelimited);
       w.writeString(f.comment!);
     }
     if (f.fieldId != null) {
-      w.writeFieldTag(FieldSchemaFieldId.fieldId, WireType.lengthDelimited);
+      w.writeFieldTag(
+          _TableMetaFieldSchemaFieldId.fieldId, WireType.lengthDelimited);
       w.writeString(f.fieldId!);
     }
     if (f.defaultValueType != DefaultValueType.none) {
-      w.writeFieldTag(FieldSchemaFieldId.defaultValueType, WireType.varint);
+      w.writeFieldTag(
+          _TableMetaFieldSchemaFieldId.defaultValueType, WireType.varint);
       w.writeVarint(f.defaultValueType.index);
     }
     if (f.vectorConfig != null) {
-      w.writeMessage(FieldSchemaFieldId.vectorConfig, (sw) {
-        _writeVectorFieldConfig(sw, f.vectorConfig!);
+      w.writeMessage(_TableMetaFieldSchemaFieldId.vectorConfig, (sw) {
+        SchemaBinaryCodec.writeVectorFieldConfig(sw, f.vectorConfig!);
       });
     }
   }
@@ -389,52 +324,52 @@ final class TableMetaCodec {
     while (!r.isEOF) {
       final (fid, wireType) = r.readFieldTag();
       switch (fid) {
-        case FieldSchemaFieldId.name:
+        case _TableMetaFieldSchemaFieldId.name:
           name = r.readString();
           break;
-        case FieldSchemaFieldId.type:
+        case _TableMetaFieldSchemaFieldId.type:
           type = DataType
               .values[r.readVarint().clamp(0, DataType.values.length - 1)];
           break;
-        case FieldSchemaFieldId.nullable:
+        case _TableMetaFieldSchemaFieldId.nullable:
           nullable = r.readBool();
           break;
-        case FieldSchemaFieldId.defaultValue:
+        case _TableMetaFieldSchemaFieldId.defaultValue:
           r.readMessage((sr, _) {
             defaultValue = _readDynValue(sr);
           });
           break;
-        case FieldSchemaFieldId.unique:
+        case _TableMetaFieldSchemaFieldId.unique:
           unique = r.readBool();
           break;
-        case FieldSchemaFieldId.createIndex:
+        case _TableMetaFieldSchemaFieldId.createIndex:
           createIndex = r.readBool();
           break;
-        case FieldSchemaFieldId.maxLength:
+        case _TableMetaFieldSchemaFieldId.maxLength:
           maxLength = r.readVarint();
           break;
-        case FieldSchemaFieldId.minLength:
+        case _TableMetaFieldSchemaFieldId.minLength:
           minLength = r.readVarint();
           break;
-        case FieldSchemaFieldId.minValue:
+        case _TableMetaFieldSchemaFieldId.minValue:
           minValue = r.readDouble();
           break;
-        case FieldSchemaFieldId.maxValue:
+        case _TableMetaFieldSchemaFieldId.maxValue:
           maxValue = r.readDouble();
           break;
-        case FieldSchemaFieldId.comment:
+        case _TableMetaFieldSchemaFieldId.comment:
           comment = r.readString();
           break;
-        case FieldSchemaFieldId.fieldId:
+        case _TableMetaFieldSchemaFieldId.fieldId:
           fieldId = r.readString();
           break;
-        case FieldSchemaFieldId.defaultValueType:
+        case _TableMetaFieldSchemaFieldId.defaultValueType:
           defaultValueType = DefaultValueType.values[
               r.readVarint().clamp(0, DefaultValueType.values.length - 1)];
           break;
-        case FieldSchemaFieldId.vectorConfig:
+        case _TableMetaFieldSchemaFieldId.vectorConfig:
           r.readMessage((sr, _) {
-            vectorConfig = _readVectorFieldConfig(sr);
+            vectorConfig = SchemaBinaryCodec.readVectorFieldConfig(sr);
           });
           break;
         default:
@@ -457,468 +392,6 @@ final class TableMetaCodec {
       fieldId: fieldId,
       defaultValueType: defaultValueType,
       vectorConfig: vectorConfig,
-    );
-  }
-
-  // -- IndexSchema ----------------------------------------------------------
-
-  static void _writeIndexSchema(BinaryWriter w, IndexSchema i) {
-    if (i.indexName != null) {
-      w.writeFieldTag(IndexSchemaFieldId.indexName, WireType.lengthDelimited);
-      w.writeString(i.indexName!);
-    }
-    for (final f in i.fields) {
-      w.writeFieldTag(IndexSchemaFieldId.fields, WireType.lengthDelimited);
-      w.writeString(f);
-    }
-    if (i.unique) {
-      w.writeFieldTag(IndexSchemaFieldId.unique, WireType.varint);
-      w.writeBool(true);
-    }
-    if (i.type != IndexType.btree) {
-      w.writeFieldTag(IndexSchemaFieldId.type, WireType.varint);
-      w.writeVarint(i.type.index);
-    }
-    if (i.vectorConfig != null) {
-      w.writeMessage(IndexSchemaFieldId.vectorConfig, (sw) {
-        _writeVectorIndexConfig(sw, i.vectorConfig!);
-      });
-    }
-    if (i.indexUid.isNotEmpty) {
-      w.writeFieldTag(IndexSchemaFieldId.indexUid, WireType.lengthDelimited);
-      w.writeString(i.indexUid.value);
-    }
-    if (i.textConfig != null) {
-      w.writeMessage(IndexSchemaFieldId.textConfig, (sw) {
-        _writeTextIndexConfig(sw, i.textConfig!);
-      });
-    }
-  }
-
-  static IndexSchema _readIndexSchema(BinaryReader r) {
-    String? indexName;
-    final fields = <String>[];
-    bool unique = false;
-    IndexType type = IndexType.btree;
-    VectorIndexConfig? vectorConfig;
-    TextIndexConfig? textConfig;
-    IndexUid indexUid = IndexUid.empty;
-
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case IndexSchemaFieldId.indexName:
-          indexName = r.readString();
-          break;
-        case IndexSchemaFieldId.fields:
-          fields.add(r.readString());
-          break;
-        case IndexSchemaFieldId.unique:
-          unique = r.readBool();
-          break;
-        case IndexSchemaFieldId.type:
-          type = IndexType
-              .values[r.readVarint().clamp(0, IndexType.values.length - 1)];
-          break;
-        case IndexSchemaFieldId.vectorConfig:
-          r.readMessage((sr, _) {
-            vectorConfig = _readVectorIndexConfig(sr);
-          });
-          break;
-        case IndexSchemaFieldId.indexUid:
-          indexUid = IndexUid(r.readString());
-          break;
-        case IndexSchemaFieldId.textConfig:
-          r.readMessage((sr, _) {
-            textConfig = _readTextIndexConfig(sr);
-          });
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-
-    return IndexSchema(
-      indexName: indexName,
-      fields: fields,
-      unique: unique,
-      type: type,
-      vectorConfig: vectorConfig,
-      textConfig: textConfig,
-    ).copyWith(indexUid: indexUid);
-  }
-
-  // -- PrimaryKeyConfig -----------------------------------------------------
-
-  static void _writePrimaryKeyConfig(BinaryWriter w, PrimaryKeyConfig pk) {
-    w.writeFieldTag(PrimaryKeyConfigFieldId.name, WireType.lengthDelimited);
-    w.writeString(pk.name);
-    w.writeFieldTag(PrimaryKeyConfigFieldId.type, WireType.varint);
-    w.writeVarint(pk.type.index);
-    if (pk.sequentialConfig != null) {
-      w.writeMessage(PrimaryKeyConfigFieldId.sequentialConfig, (sw) {
-        final c = pk.sequentialConfig!;
-        sw.writeFieldTag(
-            SequentialIdConfigFieldId.initialValue, WireType.varint);
-        sw.writeVarint(c.initialValue);
-        sw.writeFieldTag(SequentialIdConfigFieldId.increment, WireType.varint);
-        sw.writeVarint(c.increment);
-        if (c.useRandomIncrement) {
-          sw.writeFieldTag(
-              SequentialIdConfigFieldId.useRandomIncrement, WireType.varint);
-          sw.writeBool(true);
-        }
-      });
-    }
-    if (pk.isOrdered != null) {
-      w.writeFieldTag(PrimaryKeyConfigFieldId.isOrdered, WireType.varint);
-      w.writeBool(pk.isOrdered!);
-    }
-    if (pk.fromFieldId != null) {
-      w.writeFieldTag(
-          PrimaryKeyConfigFieldId.fromFieldId, WireType.lengthDelimited);
-      w.writeString(pk.fromFieldId!);
-    }
-  }
-
-  static PrimaryKeyConfig _readPrimaryKeyConfig(BinaryReader r) {
-    String name = 'id';
-    PrimaryKeyType type = PrimaryKeyType.sequential;
-    SequentialIdConfig? sequentialConfig;
-    bool? isOrdered;
-    String? fromFieldId;
-
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case PrimaryKeyConfigFieldId.name:
-          name = r.readString();
-          break;
-        case PrimaryKeyConfigFieldId.type:
-          type = PrimaryKeyType.values[
-              r.readVarint().clamp(0, PrimaryKeyType.values.length - 1)];
-          break;
-        case PrimaryKeyConfigFieldId.sequentialConfig:
-          r.readMessage((sr, _) {
-            int initialValue = 1;
-            int increment = 1;
-            bool useRandomIncrement = false;
-            while (!sr.isEOF) {
-              final (sfid, swt) = sr.readFieldTag();
-              switch (sfid) {
-                case SequentialIdConfigFieldId.initialValue:
-                  initialValue = sr.readVarint();
-                  break;
-                case SequentialIdConfigFieldId.increment:
-                  increment = sr.readVarint();
-                  break;
-                case SequentialIdConfigFieldId.useRandomIncrement:
-                  useRandomIncrement = sr.readBool();
-                  break;
-                default:
-                  sr.skipField(swt);
-              }
-            }
-            sequentialConfig = SequentialIdConfig(
-              initialValue: initialValue,
-              increment: increment,
-              useRandomIncrement: useRandomIncrement,
-            );
-          });
-          break;
-        case PrimaryKeyConfigFieldId.isOrdered:
-          isOrdered = r.readBool();
-          break;
-        case PrimaryKeyConfigFieldId.fromFieldId:
-          fromFieldId = r.readString();
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-
-    return PrimaryKeyConfig(
-      name: name,
-      type: type,
-      sequentialConfig: sequentialConfig,
-      isOrdered: isOrdered,
-      fromFieldId: fromFieldId,
-    );
-  }
-
-  // -- ForeignKeySchema -----------------------------------------------------
-
-  static void _writeForeignKeySchema(BinaryWriter w, ForeignKeySchema fk) {
-    if (fk.name != null) {
-      w.writeFieldTag(ForeignKeySchemaFieldId.name, WireType.lengthDelimited);
-      w.writeString(fk.name!);
-    }
-    for (final f in fk.fields) {
-      w.writeFieldTag(ForeignKeySchemaFieldId.fields, WireType.lengthDelimited);
-      w.writeString(f);
-    }
-    w.writeFieldTag(
-        ForeignKeySchemaFieldId.referencedTable, WireType.lengthDelimited);
-    w.writeString(fk.referencedTable);
-    for (final f in fk.referencedFields) {
-      w.writeFieldTag(
-          ForeignKeySchemaFieldId.referencedFields, WireType.lengthDelimited);
-      w.writeString(f);
-    }
-    w.writeFieldTag(ForeignKeySchemaFieldId.onDelete, WireType.varint);
-    w.writeVarint(fk.onDelete.index);
-    w.writeFieldTag(ForeignKeySchemaFieldId.onUpdate, WireType.varint);
-    w.writeVarint(fk.onUpdate.index);
-    if (!fk.autoCreateIndex) {
-      w.writeFieldTag(ForeignKeySchemaFieldId.autoCreateIndex, WireType.varint);
-      w.writeBool(false);
-    }
-    if (!fk.enabled) {
-      w.writeFieldTag(ForeignKeySchemaFieldId.enabled, WireType.varint);
-      w.writeBool(false);
-    }
-    if (fk.comment != null) {
-      w.writeFieldTag(
-          ForeignKeySchemaFieldId.comment, WireType.lengthDelimited);
-      w.writeString(fk.comment!);
-    }
-  }
-
-  static ForeignKeySchema _readForeignKeySchema(BinaryReader r) {
-    String? name;
-    final fields = <String>[];
-    String referencedTable = '';
-    final referencedFields = <String>[];
-    ForeignKeyCascadeAction onDelete = ForeignKeyCascadeAction.restrict;
-    ForeignKeyCascadeAction onUpdate = ForeignKeyCascadeAction.restrict;
-    bool autoCreateIndex = true;
-    bool enabled = true;
-    String? comment;
-
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case ForeignKeySchemaFieldId.name:
-          name = r.readString();
-          break;
-        case ForeignKeySchemaFieldId.fields:
-          fields.add(r.readString());
-          break;
-        case ForeignKeySchemaFieldId.referencedTable:
-          referencedTable = r.readString();
-          break;
-        case ForeignKeySchemaFieldId.referencedFields:
-          referencedFields.add(r.readString());
-          break;
-        case ForeignKeySchemaFieldId.onDelete:
-          onDelete = ForeignKeyCascadeAction.values[r
-              .readVarint()
-              .clamp(0, ForeignKeyCascadeAction.values.length - 1)];
-          break;
-        case ForeignKeySchemaFieldId.onUpdate:
-          onUpdate = ForeignKeyCascadeAction.values[r
-              .readVarint()
-              .clamp(0, ForeignKeyCascadeAction.values.length - 1)];
-          break;
-        case ForeignKeySchemaFieldId.autoCreateIndex:
-          autoCreateIndex = r.readBool();
-          break;
-        case ForeignKeySchemaFieldId.enabled:
-          enabled = r.readBool();
-          break;
-        case ForeignKeySchemaFieldId.comment:
-          comment = r.readString();
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-
-    return ForeignKeySchema(
-      name: name,
-      fields: fields,
-      referencedTable: referencedTable,
-      referencedFields: referencedFields,
-      onDelete: onDelete,
-      onUpdate: onUpdate,
-      autoCreateIndex: autoCreateIndex,
-      enabled: enabled,
-      comment: comment,
-    );
-  }
-
-  // -- TTL / Vector configs -------------------------------------------------
-
-  static void _writeTtlConfig(BinaryWriter w, TableTtlConfig c) {
-    w.writeFieldTag(TableTtlConfigFieldId.ttlMs, WireType.varint);
-    w.writeVarint(c.ttlMs);
-    if (c.sourceField != null) {
-      w.writeFieldTag(
-          TableTtlConfigFieldId.sourceField, WireType.lengthDelimited);
-      w.writeString(c.sourceField!);
-    }
-  }
-
-  static TableTtlConfig _readTtlConfig(BinaryReader r) {
-    int ttlMs = 0;
-    String? sourceField;
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case TableTtlConfigFieldId.ttlMs:
-          ttlMs = r.readVarint();
-          break;
-        case TableTtlConfigFieldId.sourceField:
-          sourceField = r.readString();
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-    return TableTtlConfig(ttlMs: ttlMs, sourceField: sourceField);
-  }
-
-  static void _writeCapacityConfig(BinaryWriter w, CapacityConfig c) {
-    if (c.maxEntries != null) {
-      w.writeFieldTag(CapacityConfigFieldId.maxEntries, WireType.varint);
-      w.writeVarint(c.maxEntries!);
-    }
-    if (c.maxBytes != null) {
-      w.writeFieldTag(CapacityConfigFieldId.maxBytes, WireType.varint);
-      w.writeVarint(c.maxBytes!);
-    }
-    w.writeFieldTag(CapacityConfigFieldId.policy, WireType.varint);
-    w.writeVarint(c.policy.index);
-    w.writeFieldTag(CapacityConfigFieldId.evictRatio, WireType.fixed64);
-    w.writeDouble(c.evictRatio);
-    if (c.sourceField != null && c.sourceField!.isNotEmpty) {
-      w.writeFieldTag(
-          CapacityConfigFieldId.sourceField, WireType.lengthDelimited);
-      w.writeString(c.sourceField!);
-    }
-  }
-
-  static CapacityConfig _readCapacityConfig(BinaryReader r) {
-    int? maxEntries;
-    int? maxBytes;
-    CapacityEvictionPolicy policy = CapacityEvictionPolicy.fifo;
-    double evictRatio = CapacityConfig.defaultEvictRatio;
-    String? sourceField;
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case CapacityConfigFieldId.maxEntries:
-          maxEntries = r.readVarint();
-          break;
-        case CapacityConfigFieldId.maxBytes:
-          maxBytes = r.readVarint();
-          break;
-        case CapacityConfigFieldId.policy:
-          final idx = r.readVarint();
-          policy = (idx >= 0 && idx < CapacityEvictionPolicy.values.length)
-              ? CapacityEvictionPolicy.values[idx]
-              : CapacityEvictionPolicy.fifo;
-          break;
-        case CapacityConfigFieldId.evictRatio:
-          evictRatio = r.readDouble();
-          break;
-        case CapacityConfigFieldId.sourceField:
-          sourceField = r.readString();
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-    return CapacityConfig(
-      maxEntries: maxEntries,
-      maxBytes: maxBytes,
-      policy: policy,
-      evictRatio: evictRatio,
-      sourceField: sourceField,
-    );
-  }
-
-  static void _writeVectorFieldConfig(BinaryWriter w, VectorFieldConfig c) {
-    w.writeFieldTag(VectorFieldConfigFieldId.dimensions, WireType.varint);
-    w.writeVarint(c.dimensions);
-  }
-
-  static VectorFieldConfig _readVectorFieldConfig(BinaryReader r) {
-    int dimensions = 0;
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case VectorFieldConfigFieldId.dimensions:
-          dimensions = r.readVarint();
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-    return VectorFieldConfig(dimensions: dimensions);
-  }
-
-  static void _writeVectorIndexConfig(BinaryWriter w, VectorIndexConfig c) {
-    w.writeFieldTag(VectorIndexConfigFieldId.indexType, WireType.varint);
-    w.writeVarint(c.indexType.index);
-    w.writeFieldTag(VectorIndexConfigFieldId.distanceMetric, WireType.varint);
-    w.writeVarint(c.distanceMetric.index);
-  }
-
-  static VectorIndexConfig _readVectorIndexConfig(BinaryReader r) {
-    VectorIndexType indexType = VectorIndexType.ngh;
-    VectorDistanceMetric distanceMetric = VectorDistanceMetric.cosine;
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case VectorIndexConfigFieldId.indexType:
-          indexType = VectorIndexType.values[
-              r.readVarint().clamp(0, VectorIndexType.values.length - 1)];
-          break;
-        case VectorIndexConfigFieldId.distanceMetric:
-          distanceMetric = VectorDistanceMetric.values[
-              r.readVarint().clamp(0, VectorDistanceMetric.values.length - 1)];
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-    return VectorIndexConfig(
-      indexType: indexType,
-      distanceMetric: distanceMetric,
-    );
-  }
-
-  static void _writeTextIndexConfig(BinaryWriter w, TextIndexConfig c) {
-    if (c.emitCjkUnigrams) {
-      w.writeFieldTag(TextIndexConfigFieldId.emitCjkUnigrams, WireType.varint);
-      w.writeBool(true);
-    }
-    if (c.foldDiacritics) {
-      w.writeFieldTag(TextIndexConfigFieldId.foldDiacritics, WireType.varint);
-      w.writeBool(true);
-    }
-  }
-
-  static TextIndexConfig _readTextIndexConfig(BinaryReader r) {
-    bool emitCjkUnigrams = false;
-    bool foldDiacritics = false;
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case TextIndexConfigFieldId.emitCjkUnigrams:
-          emitCjkUnigrams = r.readBool();
-          break;
-        case TextIndexConfigFieldId.foldDiacritics:
-          foldDiacritics = r.readBool();
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-    return TextIndexConfig(
-      emitCjkUnigrams: emitCjkUnigrams,
-      foldDiacritics: foldDiacritics,
     );
   }
 
@@ -1016,101 +489,12 @@ final class TableMetaCodec {
 
   static Uint8List encodeFieldStorageLayout(FieldStorageLayout layout) {
     final w = BinaryWriter(initialCapacity: 256);
-    w.writeFieldTag(FieldStorageLayoutFieldId.version, WireType.varint);
-    w.writeVarint(layout.version);
-    w.writeFieldTag(FieldStorageLayoutFieldId.nextSlotId, WireType.varint);
-    w.writeVarint(layout.nextSlotId);
-    for (final slot in layout.slots) {
-      w.writeMessage(FieldStorageLayoutFieldId.slots, (sw) {
-        sw.writeFieldTag(FieldStorageSlotFieldId.slotId, WireType.varint);
-        sw.writeVarint(slot.slotId);
-        if (slot.fieldId != null) {
-          sw.writeFieldTag(
-              FieldStorageSlotFieldId.fieldId, WireType.lengthDelimited);
-          sw.writeString(slot.fieldId!);
-        }
-        sw.writeFieldTag(
-            FieldStorageSlotFieldId.fieldName, WireType.lengthDelimited);
-        sw.writeString(slot.fieldName);
-        sw.writeFieldTag(FieldStorageSlotFieldId.typeIndex, WireType.varint);
-        sw.writeVarint(slot.typeIndex);
-        if (slot.deleted) {
-          sw.writeFieldTag(FieldStorageSlotFieldId.deleted, WireType.varint);
-          sw.writeBool(true);
-        }
-      });
-    }
+    SchemaBinaryCodec.writeFieldStorageLayout(w, layout);
     return w.view;
   }
 
   static FieldStorageLayout decodeFieldStorageLayout(Uint8List bytes) {
-    final r = BinaryReader(bytes);
-    int version = 1;
-    int nextSlotId = 0;
-    final slots = <FieldStorageSlot>[];
-    while (!r.isEOF) {
-      final (fid, wireType) = r.readFieldTag();
-      switch (fid) {
-        case FieldStorageLayoutFieldId.version:
-          version = r.readVarint();
-          break;
-        case FieldStorageLayoutFieldId.nextSlotId:
-          nextSlotId = r.readVarint();
-          break;
-        case FieldStorageLayoutFieldId.slots:
-          r.readMessage((sr, _) {
-            int slotId = 0;
-            String? fieldId;
-            String fieldName = '';
-            int typeIndex = 0;
-            bool deleted = false;
-            while (!sr.isEOF) {
-              final (sfid, swt) = sr.readFieldTag();
-              switch (sfid) {
-                case FieldStorageSlotFieldId.slotId:
-                  slotId = sr.readVarint();
-                  break;
-                case FieldStorageSlotFieldId.fieldId:
-                  fieldId = sr.readString();
-                  break;
-                case FieldStorageSlotFieldId.fieldName:
-                  fieldName = sr.readString();
-                  break;
-                case FieldStorageSlotFieldId.typeIndex:
-                  typeIndex = sr.readVarint();
-                  break;
-                case FieldStorageSlotFieldId.deleted:
-                  deleted = sr.readBool();
-                  break;
-                default:
-                  sr.skipField(swt);
-              }
-            }
-            slots.add(FieldStorageSlot(
-              slotId: slotId,
-              fieldId: fieldId,
-              fieldName: fieldName,
-              typeIndex: typeIndex,
-              deleted: deleted,
-            ));
-          });
-          break;
-        default:
-          r.skipField(wireType);
-      }
-    }
-    if (nextSlotId == 0 && slots.isNotEmpty) {
-      int maxId = -1;
-      for (final s in slots) {
-        if (s.slotId > maxId) maxId = s.slotId;
-      }
-      nextSlotId = maxId + 1;
-    }
-    return FieldStorageLayout(
-      version: version,
-      nextSlotId: nextSlotId,
-      slots: slots,
-    );
+    return SchemaBinaryCodec.readFieldStorageLayout(BinaryReader(bytes));
   }
 
   // -- TableMeta <-> system-table row -----------------------------------------

@@ -376,29 +376,53 @@ class _WmbpSearchContextPool {
   }
 }
 
-/// Lossless Top-K over a WMBP posting source.
-///
-/// Prune bounds use the same integer score as the heap, so a document that
-/// belongs in the top-K is never discarded. Recall against a full scan of the
-/// same model is 1.
-List<WmbpHit> wmbpSearchTopK({
-  required WmbpPostingSource source,
-  required List<WmbpQueryTerm> terms,
-  required int topK,
-  required bool useIdf,
-  bool conjunctive = false,
-  WmbpSearchStats? stats,
-  bool Function(int termId, int windowId)? ensureWindowSync,
-  bool Function(int termId, int macroId)? ensureMacroSync,
-}) {
-  if (topK <= 0 || terms.isEmpty || source.activeDocCount <= 0) {
-    return const <WmbpHit>[];
-  }
-  if (conjunctive && !_allTermsPresent(source, terms)) {
-    return const <WmbpHit>[];
-  }
-  final ctx = _WmbpSearchContextPool.acquire();
-  try {
+/// Shared per-query runner for both sync [wmbpSearchTopK] and async
+/// [wmbpSearchTopKPaged] without duplicating setup, champion warm-up,
+/// pending-doc scoring, macro/window bound prep, or per-pass closures.
+final class _WmbpSearchRunner {
+  final _WmbpSearchContext ctx;
+  final WmbpPostingSource source;
+  final List<_CompiledTerm> compiled;
+  final int topK;
+  final bool conjunctive;
+  final bool hasGroups;
+  final bool hasOptional;
+  final bool hasRequired;
+  final bool hasDuplicateTerms;
+  final bool useGroupedScorer;
+  final Uint8List groupFailed;
+  final Uint8List? boundQScratch;
+  final WmbpSearchStats? stats;
+
+  int stamp;
+  int theta = 0;
+  Set<int>? rejected;
+
+  _WmbpSearchRunner._({
+    required this.ctx,
+    required this.source,
+    required this.compiled,
+    required this.topK,
+    required this.conjunctive,
+    required this.hasGroups,
+    required this.hasOptional,
+    required this.hasRequired,
+    required this.hasDuplicateTerms,
+    required this.groupFailed,
+    required this.boundQScratch,
+    required this.stats,
+  })  : useGroupedScorer = hasGroups || hasOptional,
+        stamp = ctx.nextStamp();
+
+  static _WmbpSearchRunner? prepare({
+    required _WmbpSearchContext ctx,
+    required WmbpPostingSource source,
+    required List<WmbpQueryTerm> terms,
+    required int topK,
+    required bool useIdf,
+    required bool conjunctive,
+    required WmbpSearchStats? stats,
+  }) {
     ctx.prepare(topK);
     var compiled = ctx.compiled;
     var hasAnyGroup = false;
@@ -426,9 +450,9 @@ List<WmbpHit> wmbpSearchTopK({
     if (hasAnyGroup) {
       compiled = _dropIncompleteGroups(terms, compiled);
     }
-    if (compiled.isEmpty) return const <WmbpHit>[];
+    if (compiled.isEmpty) return null;
     if (conjunctive && !_compiledCovers(terms, compiled)) {
-      return const <WmbpHit>[];
+      return null;
     }
     final bool hasGroups;
     final bool hasOptional;
@@ -437,7 +461,7 @@ List<WmbpHit> wmbpSearchTopK({
     final Uint8List groupFailed;
     if (hasAnyGroup || hasAnyOptional) {
       final groupMeta = _groupMeta(compiled);
-      if (!groupMeta.hasRequired) return const <WmbpHit>[];
+      if (!groupMeta.hasRequired) return null;
       hasGroups = groupMeta.hasGroups;
       hasOptional = groupMeta.hasOptional;
       hasRequired = groupMeta.hasRequired;
@@ -452,125 +476,226 @@ List<WmbpHit> wmbpSearchTopK({
       hasDuplicateTerms = false;
       groupFailed = _WmbpSearchContext.emptyUint8;
     }
-    final bool useGroupedScorer = hasGroups || hasOptional;
+    return _WmbpSearchRunner._(
+      ctx: ctx,
+      source: source,
+      compiled: compiled,
+      topK: topK,
+      conjunctive: conjunctive,
+      hasGroups: hasGroups,
+      hasOptional: hasOptional,
+      hasRequired: hasRequired,
+      hasDuplicateTerms: hasDuplicateTerms,
+      groupFailed: groupFailed,
+      boundQScratch:
+          hasGroups ? ctx.ensureBoundQScratch(compiled.length) : null,
+      stats: stats,
+    );
+  }
 
-    final heap = ctx.heap;
-    var stamp = ctx.nextStamp();
+  void beginPass(int pass) {
+    if (pass > 0) {
+      ctx.heap.reset(topK);
+      ctx.considered.clear();
+      ctx.windowBounds.clear();
+      ctx.survivingMacrosScratch.clear();
+      ctx.expandedWindowsScratch.clear();
+      ctx.seenWindowsScratch.clear();
+      stamp = ctx.nextStamp();
+    }
+    theta = 0;
+  }
+
+  void consider(int docId, int score) {
     final considered = ctx.considered;
-    Set<int>? rejected;
+    if (considered.contains(docId)) return;
+    if (rejected != null && rejected!.contains(docId)) return;
+    if (score <= 0) return;
+    final heap = ctx.heap;
+    if (heap.length == topK) {
+      final worst = heap.worstScore;
+      if (score < worst) return;
+      if (score == worst && docId >= heap.worstDocId) return;
+    }
+    final bool? active = source.isDocActiveKnown(docId);
+    if (active == false) {
+      considered.add(docId);
+      stats?.ghostPrevented++;
+      return;
+    }
+    // Cold ActiveMask: do not pin — window scan re-evaluates after load.
+    if (active == null) return;
+    considered.add(docId);
+    heap.upsert(docId, score);
+    if (heap.length == topK) theta = heap.worstScore;
+  }
+
+  int scoreDoc(int docId) => _scoreDocGrouped(
+        source: source,
+        compiled: compiled,
+        docId: docId,
+        conjunctive: conjunctive,
+        hasGroups: hasGroups,
+        hasOptional: hasOptional,
+        hasRequired: hasRequired,
+        hasDuplicateTerms: hasDuplicateTerms,
+        groupFailed: groupFailed,
+        countedScratch: ctx.countedTermsScratch,
+      );
+
+  /// Stage-1 champion warm-up + pending-doc scoring + Stage-2a macro leap.
+  ({Set<int>? pendingWindows, List<int> survivingMacros})
+      warmAndSelectMacros() {
+    final heap = ctx.heap;
+    for (final term in compiled) {
+      final champions = source.championOf(term.termId);
+      for (int c = 0; c < champions.length; c++) {
+        final posting = champions[c];
+        if (rejected != null && rejected!.contains(posting.docId)) continue;
+        final int partial = posting.q8 * term.unit;
+        if (heap.length == topK && partial < theta) break;
+        final int windowId = WmbpConstants.windowIdOf(posting.docId);
+        final bool? active = source.isDocActiveKnown(posting.docId);
+        if (active != true) {
+          if (active == false) stats?.ghostPrevented++;
+          continue;
+        }
+        final bool fullReady = source.windowOf(term.termId, windowId) != null &&
+            (compiled.length == 1 ||
+                _scoreWindowsReady(
+                  source,
+                  compiled,
+                  windowId,
+                  skipTermId: term.termId,
+                ));
+        if (fullReady) {
+          consider(posting.docId, scoreDoc(posting.docId));
+        } else if (partial > 0 &&
+            !conjunctive &&
+            term.groupId == 0 &&
+            !term.optional) {
+          heap.upsert(posting.docId, partial);
+          if (heap.length == topK) theta = heap.worstScore;
+        }
+      }
+    }
+
+    Set<int>? pendingWindows;
+    for (final pending in source.pendingDocs) {
+      (pendingWindows ??= <int>{}).add(WmbpConstants.windowIdOf(pending.docId));
+      consider(pending.docId, scoreDoc(pending.docId));
+    }
+
+    final survivingMacros = _survivingMacros(
+      source: source,
+      compiled: compiled,
+      heap: heap,
+      theta: theta,
+      conjunctive: conjunctive,
+      hasGroups: hasGroups,
+      qScratch: boundQScratch,
+      stats: stats,
+      out: ctx.survivingMacrosScratch,
+    );
+    return (
+      pendingWindows: pendingWindows,
+      survivingMacros: survivingMacros,
+    );
+  }
+
+  void prepareWindowBounds(
+    List<int> survivingMacros,
+    Set<int>? pendingWindows,
+  ) {
+    final windows = _expandWindowsViaMacroLeap(
+      source: source,
+      compiled: compiled,
+      pendingWindows: pendingWindows,
+      heap: ctx.heap,
+      theta: theta,
+      conjunctive: conjunctive,
+      stats: stats,
+      prefilteredMacros: survivingMacros,
+      out: ctx.expandedWindowsScratch,
+      seenScratch: ctx.seenWindowsScratch,
+    );
+    _collectWindowBounds(
+      source: source,
+      compiled: compiled,
+      windows: windows,
+      pendingWindows: pendingWindows,
+      heap: ctx.heap,
+      theta: theta,
+      conjunctive: conjunctive,
+      hasGroups: hasGroups,
+      qScratch: boundQScratch,
+      stats: stats,
+      out: ctx.windowBounds,
+    );
+  }
+
+  void scanWindowBound(int windowId, int bound) {
+    _scanWindow(
+      runner: this,
+      ctx: ctx,
+      source: source,
+      compiled: compiled,
+      windowId: windowId,
+      bound: bound,
+      theta: ctx.heap.length == topK ? theta : 0,
+      stamp: stamp,
+      stats: stats,
+      conjunctive: conjunctive,
+      useGroupedScorer: useGroupedScorer,
+    );
+    stamp = ctx.nextStamp();
+  }
+}
+
+/// Lossless Top-K over a WMBP posting source.
+///
+/// Prune bounds use the same integer score as the heap, so a document that
+/// belongs in the top-K is never discarded. Recall against a full scan of the
+/// same model is 1.
+List<WmbpHit> wmbpSearchTopK({
+  required WmbpPostingSource source,
+  required List<WmbpQueryTerm> terms,
+  required int topK,
+  required bool useIdf,
+  bool conjunctive = false,
+  WmbpSearchStats? stats,
+  bool Function(int termId, int windowId)? ensureWindowSync,
+  bool Function(int termId, int macroId)? ensureMacroSync,
+}) {
+  if (topK <= 0 || terms.isEmpty || source.activeDocCount <= 0) {
+    return const <WmbpHit>[];
+  }
+  if (conjunctive && !_allTermsPresent(source, terms)) {
+    return const <WmbpHit>[];
+  }
+  final ctx = _WmbpSearchContextPool.acquire();
+  try {
+    final runner = _WmbpSearchRunner.prepare(
+      ctx: ctx,
+      source: source,
+      terms: terms,
+      topK: topK,
+      useIdf: useIdf,
+      conjunctive: conjunctive,
+      stats: stats,
+    );
+    if (runner == null) return const <WmbpHit>[];
+    final heap = ctx.heap;
+    final compiled = runner.compiled;
 
     const int maxRefillPasses = 8;
     for (int pass = 0; pass < maxRefillPasses; pass++) {
-      if (pass > 0) {
-        heap.reset(topK);
-        considered.clear();
-        ctx.windowBounds.clear();
-        ctx.survivingMacrosScratch.clear();
-        ctx.expandedWindowsScratch.clear();
-        ctx.seenWindowsScratch.clear();
-        stamp = ctx.nextStamp();
-      }
-      int theta = 0;
+      runner.beginPass(pass);
       var coldWindowMiss = false;
 
-      void consider(int docId, int score) {
-        if (considered.contains(docId)) return;
-        if (rejected != null && rejected.contains(docId)) return;
-        if (score <= 0) return;
-        if (heap.length == topK) {
-          final worst = heap.worstScore;
-          if (score < worst) return;
-          if (score == worst && docId >= heap.worstDocId) return;
-        }
-        final bool? active = source.isDocActiveKnown(docId);
-        if (active == false) {
-          considered.add(docId);
-          stats?.ghostPrevented++;
-          return;
-        }
-        // Cold ActiveMask: do not pin — window scan re-evaluates after load.
-        if (active == null) return;
-        considered.add(docId);
-        heap.upsert(docId, score);
-        if (heap.length == topK) theta = heap.worstScore;
-      }
-
-      int scoreDoc(int docId) => _scoreDocGrouped(
-            source: source,
-            compiled: compiled,
-            docId: docId,
-            conjunctive: conjunctive,
-            hasGroups: hasGroups,
-            hasOptional: hasOptional,
-            hasRequired: hasRequired,
-            hasDuplicateTerms: hasDuplicateTerms,
-            groupFailed: groupFailed,
-            countedScratch: ctx.countedTermsScratch,
-          );
-
-      // Champion Prefix: exact lower-bound warm without requiring window bodies.
-      for (final term in compiled) {
-        final champions = source.championOf(term.termId);
-        for (int c = 0; c < champions.length; c++) {
-          final posting = champions[c];
-          if (rejected != null && rejected.contains(posting.docId)) continue;
-          final int partial = posting.q8 * term.unit;
-          if (heap.length == topK && partial < theta) break;
-          final int windowId = WmbpConstants.windowIdOf(posting.docId);
-          final bool? active = source.isDocActiveKnown(posting.docId);
-          if (active != true) {
-            // false = ghost; null = cold mask — never raise θ without a
-            // confirmed live bit (WMBP iron rule: no Ghost θ).
-            if (active == false) stats?.ghostPrevented++;
-            continue;
-          }
-          final bool fullReady =
-              source.windowOf(term.termId, windowId) != null &&
-                  (compiled.length == 1 ||
-                      _scoreWindowsReady(
-                        source,
-                        compiled,
-                        windowId,
-                        skipTermId: term.termId,
-                      ));
-          if (fullReady) {
-            consider(posting.docId, scoreDoc(posting.docId));
-          } else if (partial > 0 &&
-              !conjunctive &&
-              term.groupId == 0 &&
-              !term.optional) {
-            // Soft raise θ with a proven lower bound; do not pin [considered]
-            // so a later full multi-term score can still replace it.
-            // Grouped, optional, or conjunctive queries skip soft raise — a
-            // single member is not a guaranteed lower bound or valid AND hit.
-            heap.upsert(posting.docId, partial);
-            if (heap.length == topK) theta = heap.worstScore;
-          }
-        }
-      }
-
-      Set<int>? pendingWindows;
-      for (final pending in source.pendingDocs) {
-        (pendingWindows ??= <int>{})
-            .add(WmbpConstants.windowIdOf(pending.docId));
-        consider(pending.docId, scoreDoc(pending.docId));
-      }
-
-      final Uint8List? boundQScratch =
-          hasGroups ? ctx.ensureBoundQScratch(compiled.length) : null;
-      final survivingMacros = _survivingMacros(
-        source: source,
-        compiled: compiled,
-        heap: heap,
-        theta: theta,
-        conjunctive: conjunctive,
-        hasGroups: hasGroups,
-        qScratch: boundQScratch,
-        stats: stats,
-        out: ctx.survivingMacrosScratch,
-      );
+      final stage = runner.warmAndSelectMacros();
       if (ensureMacroSync != null) {
-        for (final macroId in survivingMacros) {
+        for (final macroId in stage.survivingMacros) {
           for (final term in compiled) {
             if (source.macroMaxImpactOf(term.termId, macroId) <= 0) continue;
             if (!ensureMacroSync(term.termId, macroId)) {
@@ -586,37 +711,12 @@ List<WmbpHit> wmbpSearchTopK({
         return const <WmbpHit>[];
       }
 
-      final windows = _expandWindowsViaMacroLeap(
-        source: source,
-        compiled: compiled,
-        pendingWindows: pendingWindows,
-        heap: heap,
-        theta: theta,
-        conjunctive: conjunctive,
-        stats: stats,
-        prefilteredMacros: survivingMacros,
-        out: ctx.expandedWindowsScratch,
-        seenScratch: ctx.seenWindowsScratch,
-      );
-
-      _collectWindowBounds(
-        source: source,
-        compiled: compiled,
-        windows: windows,
-        pendingWindows: pendingWindows,
-        heap: heap,
-        theta: theta,
-        conjunctive: conjunctive,
-        hasGroups: hasGroups,
-        qScratch: boundQScratch,
-        stats: stats,
-        out: ctx.windowBounds,
-      );
+      runner.prepareWindowBounds(stage.survivingMacros, stage.pendingWindows);
 
       for (final item in ctx.windowBounds) {
         final int windowId = item.windowId;
         final int bound = item.bound;
-        if (heap.length == topK && bound < theta) {
+        if (heap.length == topK && bound < runner.theta) {
           stats?.superWindowSkips++;
           continue;
         }
@@ -633,21 +733,7 @@ List<WmbpHit> wmbpSearchTopK({
             break;
           }
         }
-        _scanWindow(
-          ctx: ctx,
-          source: source,
-          compiled: compiled,
-          windowId: windowId,
-          bound: bound,
-          theta: heap.length == topK ? theta : 0,
-          stamp: stamp,
-          stats: stats,
-          consider: consider,
-          scoreDoc: scoreDoc,
-          conjunctive: conjunctive,
-          useGroupedScorer: useGroupedScorer,
-        );
-        stamp = ctx.nextStamp();
+        runner.scanWindowBound(windowId, bound);
       }
 
       heap.sortDescending();
@@ -664,7 +750,7 @@ List<WmbpHit> wmbpSearchTopK({
           continue;
         }
         if (!_isLiveDocIdSync(source, pk, docId)) {
-          (rejected ??= <int>{}).add(docId);
+          (runner.rejected ??= <int>{}).add(docId);
           evicted++;
           continue;
         }
@@ -723,172 +809,30 @@ Future<List<WmbpHit>> wmbpSearchTopKPaged({
 
   final ctx = _WmbpSearchContextPool.acquire();
   try {
-    ctx.prepare(topK);
-    var compiled = ctx.compiled;
-    var hasAnyGroup = false;
-    var hasAnyOptional = false;
-    for (final term in terms) {
-      if (term.weightMilli <= 0) continue;
-      final int df = source.dfOf(term.termId);
-      if (df <= 0) continue;
-      final int idf =
-          useIdf ? WmbpScore.idfMilli(df, source.activeDocCount) : 1;
-      final int unit = idf * term.weightMilli;
-      if (unit <= 0) continue;
-      if (term.groupId != 0) hasAnyGroup = true;
-      if (term.optional) hasAnyOptional = true;
-      compiled.add(
-        _CompiledTerm(
-          term.termId,
-          unit,
-          compiled.length,
-          term.groupId,
-          term.optional,
-        ),
-      );
-    }
-    if (hasAnyGroup) {
-      compiled = _dropIncompleteGroups(terms, compiled);
-    }
-    if (compiled.isEmpty) return const <WmbpHit>[];
-    if (conjunctive && !_compiledCovers(terms, compiled)) {
-      return const <WmbpHit>[];
-    }
-    final bool hasGroups;
-    final bool hasOptional;
-    final bool hasRequired;
-    final bool hasDuplicateTerms;
-    final Uint8List groupFailed;
-    if (hasAnyGroup || hasAnyOptional) {
-      final groupMeta = _groupMeta(compiled);
-      if (!groupMeta.hasRequired) return const <WmbpHit>[];
-      hasGroups = groupMeta.hasGroups;
-      hasOptional = groupMeta.hasOptional;
-      hasRequired = groupMeta.hasRequired;
-      hasDuplicateTerms = groupMeta.hasDuplicateTerms;
-      groupFailed = hasGroups
-          ? ctx.ensureGroupFailedScratch(groupMeta.maxGroupId + 1)
-          : _WmbpSearchContext.emptyUint8;
-    } else {
-      hasGroups = false;
-      hasOptional = false;
-      hasRequired = true;
-      hasDuplicateTerms = false;
-      groupFailed = _WmbpSearchContext.emptyUint8;
-    }
-    final bool useGroupedScorer = hasGroups || hasOptional;
-
+    final runner = _WmbpSearchRunner.prepare(
+      ctx: ctx,
+      source: source,
+      terms: terms,
+      topK: topK,
+      useIdf: useIdf,
+      conjunctive: conjunctive,
+      stats: stats,
+    );
+    if (runner == null) return const <WmbpHit>[];
     final heap = ctx.heap;
-    var stamp = ctx.nextStamp();
-    final considered = ctx.considered;
-    Set<int>? rejected;
+    final compiled = runner.compiled;
 
     const int maxRefillPasses = 8;
     for (int pass = 0; pass < maxRefillPasses; pass++) {
-      if (pass > 0) {
-        heap.reset(topK);
-        considered.clear();
-        ctx.windowBounds.clear();
-        ctx.survivingMacrosScratch.clear();
-        ctx.expandedWindowsScratch.clear();
-        ctx.seenWindowsScratch.clear();
-        stamp = ctx.nextStamp();
-      }
-      int theta = 0;
+      runner.beginPass(pass);
+      final stage = runner.warmAndSelectMacros();
 
-      void consider(int docId, int score) {
-        if (considered.contains(docId)) return;
-        if (rejected != null && rejected.contains(docId)) return;
-        if (score <= 0) return;
-        if (heap.length == topK) {
-          final worst = heap.worstScore;
-          if (score < worst) return;
-          if (score == worst && docId >= heap.worstDocId) return;
-        }
-        final bool? active = source.isDocActiveKnown(docId);
-        if (active == false) {
-          considered.add(docId);
-          stats?.ghostPrevented++;
-          return;
-        }
-        // Cold ActiveMask: do not pin — ensureWindow below loads mask then scan.
-        if (active == null) return;
-        considered.add(docId);
-        heap.upsert(docId, score);
-        if (heap.length == topK) theta = heap.worstScore;
-      }
-
-      int scoreDoc(int docId) => _scoreDocGrouped(
-            source: source,
-            compiled: compiled,
-            docId: docId,
-            conjunctive: conjunctive,
-            hasGroups: hasGroups,
-            hasOptional: hasOptional,
-            hasRequired: hasRequired,
-            hasDuplicateTerms: hasDuplicateTerms,
-            groupFailed: groupFailed,
-            countedScratch: ctx.countedTermsScratch,
-          );
-
-      for (final term in compiled) {
-        for (final posting in source.championOf(term.termId)) {
-          if (rejected != null && rejected.contains(posting.docId)) continue;
-          final int partial = posting.q8 * term.unit;
-          if (heap.length == topK && partial < theta) break;
-          final int windowId = WmbpConstants.windowIdOf(posting.docId);
-          final bool? active = source.isDocActiveKnown(posting.docId);
-          if (active != true) {
-            if (active == false) stats?.ghostPrevented++;
-            continue;
-          }
-          final bool fullReady =
-              source.windowOf(term.termId, windowId) != null &&
-                  (compiled.length == 1 ||
-                      _scoreWindowsReady(
-                        source,
-                        compiled,
-                        windowId,
-                        skipTermId: term.termId,
-                      ));
-          if (fullReady) {
-            consider(posting.docId, scoreDoc(posting.docId));
-          } else if (partial > 0 &&
-              !conjunctive &&
-              term.groupId == 0 &&
-              !term.optional) {
-            heap.upsert(posting.docId, partial);
-            if (heap.length == topK) theta = heap.worstScore;
-          }
-        }
-      }
-
-      final pendingWindows = <int>{};
-      for (final pending in source.pendingDocs) {
-        pendingWindows.add(WmbpConstants.windowIdOf(pending.docId));
-        consider(pending.docId, scoreDoc(pending.docId));
-      }
-
-      // Stage-2a: leap macros using Root macroMaxImpact (no chunk I/O).
-      final Uint8List? boundQScratch =
-          hasGroups ? ctx.ensureBoundQScratch(compiled.length) : null;
-      final survivingMacros = _survivingMacros(
-        source: source,
-        compiled: compiled,
-        heap: heap,
-        theta: theta,
-        conjunctive: conjunctive,
-        hasGroups: hasGroups,
-        qScratch: boundQScratch,
-        stats: stats,
-        out: ctx.survivingMacrosScratch,
-      );
       // Stage-2b: load only surviving macro chunks (sync first, then bounded
       // parallel async). Cap in-flight I/O so seal/search share the disk without
       // unbounded fan-out; yield between batches for UI.
-      if (ensureMacro != null && survivingMacros.isNotEmpty) {
+      if (ensureMacro != null && stage.survivingMacros.isNotEmpty) {
         final jobs = <(int termId, int macroId)>[];
-        for (final macroId in survivingMacros) {
+        for (final macroId in stage.survivingMacros) {
           for (final term in compiled) {
             if (source.macroMaxImpactOf(term.termId, macroId) <= 0) continue;
             if (ensureMacroSync != null &&
@@ -915,31 +859,8 @@ Future<List<WmbpHit>> wmbpSearchTopKPaged({
           }
         }
       }
-      final windows = _expandWindowsViaMacroLeap(
-        source: source,
-        compiled: compiled,
-        pendingWindows: pendingWindows,
-        heap: heap,
-        theta: theta,
-        conjunctive: conjunctive,
-        stats: stats,
-        prefilteredMacros: survivingMacros,
-        out: ctx.expandedWindowsScratch,
-        seenScratch: ctx.seenWindowsScratch,
-      );
-      _collectWindowBounds(
-        source: source,
-        compiled: compiled,
-        windows: windows,
-        pendingWindows: pendingWindows,
-        heap: heap,
-        theta: theta,
-        conjunctive: conjunctive,
-        hasGroups: hasGroups,
-        qScratch: boundQScratch,
-        stats: stats,
-        out: ctx.windowBounds,
-      );
+
+      runner.prepareWindowBounds(stage.survivingMacros, stage.pendingWindows);
 
       // Coarse yield: cache-hit scans have no await; keep UI responsive on
       // long sparse leaps without yielding every posting.
@@ -953,7 +874,7 @@ Future<List<WmbpHit>> wmbpSearchTopKPaged({
         if (y != null) await y;
         final int windowId = item.windowId;
         final int bound = item.bound;
-        if (heap.length == topK && bound < theta) {
+        if (heap.length == topK && bound < runner.theta) {
           stats?.superWindowSkips++;
           continue;
         }
@@ -964,22 +885,7 @@ Future<List<WmbpHit>> wmbpSearchTopKPaged({
             await ensureWindow(term.termId, windowId);
           }
         }
-
-        _scanWindow(
-          ctx: ctx,
-          source: source,
-          compiled: compiled,
-          windowId: windowId,
-          bound: bound,
-          theta: heap.length == topK ? theta : 0,
-          stamp: stamp,
-          stats: stats,
-          consider: consider,
-          scoreDoc: scoreDoc,
-          conjunctive: conjunctive,
-          useGroupedScorer: useGroupedScorer,
-        );
-        stamp = ctx.nextStamp();
+        runner.scanWindowBound(windowId, bound);
       }
 
       heap.sortDescending();
@@ -995,14 +901,12 @@ Future<List<WmbpHit>> wmbpSearchTopKPaged({
           pk = await source.primaryKeyOfAsync(docId);
         }
         if (pk == null || pk.isEmpty) {
-          rejected ??= <int>{};
-          rejected.add(docId);
+          (runner.rejected ??= <int>{}).add(docId);
           evicted++;
           continue;
         }
         if (!await _isLiveDocId(source, pk, docId)) {
-          rejected ??= <int>{};
-          rejected.add(docId);
+          (runner.rejected ??= <int>{}).add(docId);
           evicted++;
           continue;
         }
@@ -1700,6 +1604,7 @@ bool _scoreWindowsReady(
 }
 
 void _scanWindow({
+  required _WmbpSearchRunner runner,
   required _WmbpSearchContext ctx,
   required WmbpPostingSource source,
   required List<_CompiledTerm> compiled,
@@ -1708,8 +1613,6 @@ void _scanWindow({
   required int theta,
   required int stamp,
   required WmbpSearchStats? stats,
-  required void Function(int docId, int score) consider,
-  required int Function(int docId) scoreDoc,
   bool conjunctive = false,
   required bool useGroupedScorer,
 }) {
@@ -1814,11 +1717,11 @@ void _scanWindow({
           final int docId = windowId * WmbpConstants.windowSize + off;
 
           if (numTerms == 1) {
-            consider(docId, compiled[0].unit * qSelf);
+            runner.consider(docId, compiled[0].unit * qSelf);
             continue;
           }
           if (useGroupedScorer) {
-            consider(docId, scoreDoc(docId));
+            runner.consider(docId, runner.scoreDoc(docId));
             continue;
           }
 
@@ -1838,7 +1741,7 @@ void _scanWindow({
             sum += compiled[j].unit * q;
           }
           if (!zeroScore && sum > 0) {
-            consider(docId, sum);
+            runner.consider(docId, sum);
           }
         }
       }
@@ -1880,11 +1783,11 @@ void _scanWindow({
               final int docId = windowId * WmbpConstants.windowSize + off;
 
               if (numTerms == 1) {
-                consider(docId, compiled[0].unit * qSelf);
+                runner.consider(docId, compiled[0].unit * qSelf);
                 continue;
               }
               if (useGroupedScorer) {
-                consider(docId, scoreDoc(docId));
+                runner.consider(docId, runner.scoreDoc(docId));
                 continue;
               }
 
@@ -1904,7 +1807,7 @@ void _scanWindow({
                 sum += compiled[j].unit * q;
               }
               if (!zeroScore && sum > 0) {
-                consider(docId, sum);
+                runner.consider(docId, sum);
               }
             }
           }
@@ -1916,11 +1819,11 @@ void _scanWindow({
         seen[docOffset] = stamp;
         final int docId = windowId * WmbpConstants.windowSize + docOffset;
         if (numTerms == 1) {
-          if (qSelf > 0) consider(docId, compiled[0].unit * qSelf);
+          if (qSelf > 0) runner.consider(docId, compiled[0].unit * qSelf);
           return;
         }
         if (useGroupedScorer) {
-          consider(docId, scoreDoc(docId));
+          runner.consider(docId, runner.scoreDoc(docId));
           return;
         }
         var sum = compiled[termIndex].unit * qSelf;
@@ -1935,7 +1838,7 @@ void _scanWindow({
           sum += compiled[j].unit * q;
         }
         if (sum > 0) {
-          consider(docId, sum);
+          runner.consider(docId, sum);
         }
       }, stats: stats);
     }

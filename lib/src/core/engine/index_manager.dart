@@ -2274,385 +2274,15 @@ class IndexManager {
       TableSchema? schemaOverride,
       bool skipBufferCheck = false}) async {
     try {
-      final schema = schemaOverride ??
-          await _dataStore.tableMetaManager?.getTableSchema(table.tableUid);
-      if (schema == null) {
-        return null;
-      }
-
-      final primaryKey = schema.primaryKey;
-      final primaryValue = data[primaryKey];
-
-      final bool isMemoryMode =
-          _dataStore.config.persistenceMode == PersistenceMode.memory;
-
-      // Prepare write buffer overlay for fast-path uniqueness in current batch
-      final writeBuf = _dataStore.writeBufferManager;
-      final String? currentTxId =
-          txId ?? TransactionContext.getCurrentTransactionId();
-
-      dynamic valueForFields(List<String> fields) {
-        if (fields.isEmpty) return null;
-        if (fields.length == 1) return data[fields.first];
-        final values = <dynamic>[];
-        for (final f in fields) {
-          final v = data[f];
-          if (v == null) return null;
-          values.add(v);
-        }
-        return values;
-      }
-
-      // Empty committed table: skip ALL disk unique I/O (PK + indexes).
-      // Buffer reservation already covers unflushed conflicts. Hoisted before
-      // existsPrimaryKey so first-install / pre-flush inserts do not repeatedly
-      // existsFile-probe a missing partition-0 meta file.
-      var skipDiskUniqueChecks = false;
-      if (!isMemoryMode) {
-        final tableDataMeta =
-            await _dataStore.tableDataManager.getTableDataMeta(table.tableUid);
-        skipDiskUniqueChecks =
-            tableDataMeta == null || tableDataMeta.totalRecordCount <= 0;
-      }
-
-      // Online insert after tryReserveUniques uses skipBufferCheck=true.
-      // With no committed records there is nothing left to validate here.
-      if (skipDiskUniqueChecks && skipBufferCheck && !isMemoryMode) {
-        return null;
-      }
-
-      // 1. Consolidate all unique constraints to check.
-      final constraints = <_UniqueConstraint>[];
-
-      // Primary key uniqueness (only for inserts).
-      // New architecture: no standalone pk index; validate via table range partition directly.
-      if (!isUpdate && primaryValue != null) {
-        final pkStr = primaryValue.toString();
-        // 0) Fast-path: check pending in-memory reservations (buffer overlay)
-        if (!skipBufferCheck) {
-          try {
-            final conflictId = writeBuf.hasUniqueKeyOwnedByOther(
-              table,
-              IndexUid('pk'),
-              primaryValue,
-              isUpdate ? pkStr : null,
-              transactionId: currentTxId,
-            );
-            if (conflictId != null) {
-              Logger.debug(
-                "[Unique Constraint Violation] Table '${table.tableName}' Field(s) [$primaryKey] already contain value '$primaryValue'",
-              );
-              return UniqueViolation(
-                tableName: table.tableName,
-                fields: [primaryKey],
-                value: primaryValue,
-                indexName: IndexName('pk'),
-                existingPrimaryKey: conflictId,
-              );
-            }
-          } catch (_) {}
-        }
-
-        if (isMemoryMode) {
-          // Memory mode: table TreeCache is the committed store.
-          if (_dataStore.tableDataManager.hasTableRecord(table, pkStr)) {
-            return UniqueViolation(
-              tableName: table.tableName,
-              fields: [primaryKey],
-              value: primaryValue,
-              indexName: IndexName('pk'),
-            );
-          }
-        } else if (!skipDiskUniqueChecks) {
-          // 1) Persisted check: use tree-partitioned table data.
-          try {
-            final exists = await _dataStore.tableTreePartitionManager
-                ?.existsPrimaryKey(table, pkStr);
-            if (exists == true &&
-                !_isPrimaryKeyHiddenByDeleteOverlay(
-                  table,
-                  pkStr,
-                  transactionId: currentTxId,
-                )) {
-              Logger.debug(
-                "[Unique Constraint Violation] Table '${table.tableName}' Field(s) [$primaryKey] already contain value '$primaryValue'",
-              );
-              return UniqueViolation(
-                tableName: table.tableName,
-                fields: [primaryKey],
-                value: primaryValue,
-                indexName: IndexName('pk'),
-              );
-            }
-          } catch (e) {
-            Logger.debug('Primary key unique check failed for pk=$pkStr',
-                rawError: e);
-            // Still treat as violation for safety, but with error info
-            return UniqueViolation(
-              tableName: table.tableName,
-              fields: [primaryKey],
-              value: primaryValue,
-              indexName: IndexName('pk'),
-            );
-          }
-        }
-      }
-
-      // Add all unique indexes from schema (single and composite)
-      final allIndexes = _dataStore.tableMetaManager?.getAllIndexesFor(schema);
-      if (allIndexes == null) return null;
-      for (final index in allIndexes) {
-        if (!index.unique) continue;
-        final v = valueForFields(index.fields);
-        if (v == null) continue;
-
-        // Increment index weight for uniqueness check
-        _dataStore.weightManager?.incrementAccess(
-          WeightType.indexData,
-          WeightManager.indexDataIdentifier(
-            table.tableUid,
-            _indexUidFromSchema(index),
-          ),
-          spaceName: _dataStore.currentSpaceName,
-        );
-
-        constraints.add(_UniqueConstraint(
-          fields: index.fields,
-          value: v,
-          indexUid: _indexUidFromSchema(index),
-          indexName: IndexName(index.actualIndexName),
-          canonicalKey: schema.createCanonicalIndexKey(index.fields, data),
-        ));
-      }
-
-      if (constraints.isEmpty) {
-        return null;
-      }
-
-      String? selfStoreIndexStr;
-      if (isUpdate && primaryValue != null) {
-        selfStoreIndexStr = primaryValue.toString();
-      }
-
-      // Helper to check buffer for conflicts
-      UniqueViolation? checkInBuffer(_UniqueConstraint constraint) {
-        if (skipBufferCheck) return null;
-        try {
-          final compositeKey = constraint.canonicalKey;
-          if (compositeKey != null) {
-            final String? selfIdToIgnore =
-                isUpdate ? primaryValue?.toString() : null;
-            final conflictId = writeBuf.hasUniqueKeyOwnedByOther(
-              table,
-              constraint.indexUid,
-              compositeKey,
-              selfIdToIgnore,
-              transactionId: currentTxId,
-            );
-            if (conflictId != null) {
-              Logger.debug(
-                  "[Unique Constraint Violation] Table '${table.tableName}' Field(s) [${constraint.fields.join(', ')}] already contain value '${constraint.value}' (buffer/reservation)");
-              return UniqueViolation(
-                tableName: table.tableName,
-                fields: constraint.fields,
-                value: constraint.value,
-                indexName: constraint.indexName,
-                existingPrimaryKey: conflictId,
-              );
-            }
-          }
-        } catch (_) {}
-        return null;
-      }
-
-      // 2. Separate checks into fast-path (in-memory/buffer) and slow-path (disk/index).
-      final constraintsToCheckOnDisk = <_UniqueConstraint>[];
-
-      for (final constraint in constraints) {
-        // Fast-path: check pending in-memory unique keys first
-        final violation = checkInBuffer(constraint);
-        if (violation != null) return violation;
-
-        // If passed fast path, queue for disk check
-        constraintsToCheckOnDisk.add(constraint);
-      }
-
-      if (constraintsToCheckOnDisk.isEmpty) return null;
-
-      // Memory mode: validate against the committed in-memory index store and avoid any disk channel.
-      if (isMemoryMode) {
-        for (final c in constraintsToCheckOnDisk) {
-          // Build native composite key: [table.tableUid, indexName, ...fieldValues]
-          final dynamic v = c.value;
-          final List<dynamic>? vals = (c.fields.length == 1)
-              ? <dynamic>[v]
-              : (v is List && v.length == c.fields.length ? v : null);
-          if (vals == null) continue;
-
-          final existing = vals.length == 1
-              ? _indexDataCache.getPoint3(
-                  table.tableUid, c.indexUid, vals.first)
-              : _indexDataCache
-                  .get(<dynamic>[table.tableUid, c.indexUid, ...vals]);
-          if (existing is String && existing.isNotEmpty) {
-            // Update: same record reusing its own unique value is OK.
-            if (isUpdate &&
-                selfStoreIndexStr != null &&
-                existing == selfStoreIndexStr) {
-              continue;
-            }
-            return UniqueViolation(
-              tableName: table.tableName,
-              fields: c.fields,
-              value: c.value,
-              indexName: c.indexName,
-              existingPrimaryKey: existing,
-            );
-          }
-        }
-        return null;
-      }
-
-      // Empty on-disk table: buffer/reservation already checked; no index I/O.
-      if (skipDiskUniqueChecks) {
-        return null;
-      }
-
-      // 3. Execute disk checks using grouped B+Tree point lookups
-      try {
-        // Group constraints by stable index uid for batch processing
-        final constraintsByIndex = <IndexUid, List<_UniqueConstraint>>{};
-        for (final constraint in constraintsToCheckOnDisk) {
-          constraintsByIndex
-              .putIfAbsent(constraint.indexUid, () => [])
-              .add(constraint);
-        }
-
-        // Check each index group
-        for (final entry in constraintsByIndex.entries) {
-          final indexUid = entry.key;
-          final indexConstraints = entry.value;
-          if (indexConstraints.isEmpty) continue;
-
-          // Get index metadata
-          final meta = await getIndexMeta(table.tableUid, indexUid);
-          if (meta == null || meta.isBuilding || meta.totalEntryCount <= 0) {
-            for (final constraint in indexConstraints) {
-              final existingPk = await _findExistingPrimaryKeyByConstraint(
-                table: table,
-                schema: schema,
-                fields: constraint.fields,
-                value: constraint.value,
-                excludePrimaryKey: selfStoreIndexStr,
-              );
-              if (existingPk != null) {
-                return UniqueViolation(
-                  tableName: table.tableName,
-                  fields: constraint.fields,
-                  value: constraint.value,
-                  indexName: constraint.indexName,
-                  existingPrimaryKey: existingPk,
-                );
-              }
-            }
-            continue;
-          }
-
-          // Encode all constraint values to MemComparable keys
-          final keyBytes = <Uint8List>[];
-          final constraintIndices = <int>[];
-          for (int i = 0; i < indexConstraints.length; i++) {
-            final constraint = indexConstraints[i];
-            final comps = <Uint8List>[];
-            bool ok = true;
-            for (final f in constraint.fields) {
-              final v = constraint.value;
-              dynamic fieldVal;
-              if (constraint.fields.length == 1) {
-                fieldVal = v;
-              } else if (v is List && v.length == constraint.fields.length) {
-                fieldVal = v[constraint.fields.indexOf(f)];
-              } else {
-                ok = false;
-                break;
-              }
-              final c = schema.encodeFieldComponentToMemComparable(
-                f,
-                fieldVal,
-                truncateText: false,
-              );
-              if (c == null) {
-                ok = false;
-                break;
-              }
-              comps.add(c);
-            }
-            if (ok && comps.isNotEmpty) {
-              keyBytes.add(MemComparableKey.encodeTuple(comps));
-              constraintIndices.add(i);
-            }
-          }
-
-          if (keyBytes.isEmpty) continue;
-
-          // Single-pass disk lookup (existence + owner PK); avoids duplicate
-          // B+Tree descent from existsUniqueKeysBatch + lookupUniquePrimaryKeysBatch.
-          final existingPks = await _dataStore.indexTreePartitionManager
-                  ?.lookupUniquePrimaryKeysBatch(
-                table: table,
-                indexUid: indexUid,
-                meta: meta,
-                uniqueKeys: keyBytes,
-              ) ??
-              <String?>[];
-
-          // Check results
-          for (int j = 0; j < constraintIndices.length; j++) {
-            final constraintIdx = constraintIndices[j];
-            if (constraintIdx < 0 || constraintIdx >= indexConstraints.length) {
-              continue;
-            }
-            final constraint = indexConstraints[constraintIdx];
-            final existingPk = j < existingPks.length ? existingPks[j] : null;
-
-            if (existingPk == null || existingPk.isEmpty) {
-              continue;
-            }
-
-            if (!_uniqueDiskOwnerStillOwnsKey(
-              table: table,
-              meta: meta,
-              schema: schema,
-              existingPk: existingPk,
-              uniqueKeyBytes: keyBytes[j],
-              transactionId: currentTxId,
-            )) {
-              continue;
-            }
-
-            if (isUpdate &&
-                selfStoreIndexStr != null &&
-                existingPk == selfStoreIndexStr) {
-              continue;
-            }
-
-            Logger.debug(
-                "[Unique Constraint Violation] Table '${table.tableName}' Field(s) [${constraint.fields.join(', ')}] already contain value '${constraint.value}' (disk check)");
-            return UniqueViolation(
-              tableName: table.tableName,
-              fields: constraint.fields,
-              value: constraint.value,
-              indexName: constraint.indexName,
-              existingPrimaryKey: existingPk,
-            );
-          }
-        }
-      } catch (e) {
-        Logger.error('Batch unique constraint disk check failed', rawError: e);
-        rethrow;
-      }
-
-      return null; // No violations found
+      final results = await checkUniqueConstraintsBatch(
+        table,
+        <Map<String, dynamic>>[data],
+        isUpdate: isUpdate,
+        transactionId: txId,
+        schemaOverride: schemaOverride,
+        skipBufferCheck: skipBufferCheck,
+      );
+      return results.isNotEmpty ? results.first : null;
     } catch (e) {
       Logger.error('Failed to check unique constraints', rawError: e);
       return UniqueViolation(
@@ -2722,12 +2352,21 @@ class IndexManager {
           tableDataMeta == null || tableDataMeta.totalRecordCount <= 0;
     }
 
+    // Online single insert after tryReserveUniques uses skipBufferCheck=true.
+    // With no committed records there is nothing left to validate here.
+    if (records.length == 1 &&
+        skipDiskUniqueChecks &&
+        skipBufferCheck &&
+        !isMemoryMode) {
+      return violations;
+    }
+
     // Fast-path: check if minimum sequential PK strictly exceeds physical disk max key
     var bypassDiskPkCheck = skipDiskUniqueChecks;
     if (!bypassDiskPkCheck &&
         !isMemoryMode &&
         schema.primaryKeyConfig.type == PrimaryKeyType.sequential &&
-        records.isNotEmpty) {
+        records.length > 1) {
       try {
         final firstPkVal = records.first[primaryKey];
         if (firstPkVal != null) {
@@ -2762,7 +2401,7 @@ class IndexManager {
             violations[i] = UniqueViolation(
               tableName: table.tableName,
               fields: [primaryKey],
-              value: pk,
+              value: pkValue,
               indexName: IndexName('pk'),
               existingPrimaryKey: pk,
             );
@@ -2773,80 +2412,122 @@ class IndexManager {
           }
           pkSeen.add(pk);
 
-          if (!bypassDiskPkCheck) {
-            pkList.add(pk);
+          // B) WriteBuffer PK conflict (check before scheduling disk I/O)
+          if (!skipBufferCheck) {
+            try {
+              // Use raw pkValue for buffer check to ensure type matching (e.g. int vs String)
+              final conflictId = writeBuf.hasUniqueKeyOwnedByOther(
+                table,
+                IndexUid('pk'),
+                pkValue,
+                isUpdate ? pk : null,
+                transactionId: txId,
+              );
+              if (conflictId != null) {
+                violations[i] = UniqueViolation(
+                  tableName: table.tableName,
+                  fields: [primaryKey],
+                  value: pkValue,
+                  indexName: IndexName('pk'),
+                  existingPrimaryKey: conflictId,
+                );
+                if (resolveInPlace) {
+                  records[i][primaryKey] = pkValue;
+                }
+                continue;
+              }
+            } catch (e) {
+              Logger.debug(
+                'WriteBuffer PK check failed for ${table.tableName}: $e',
+              );
+            }
           }
 
-          // B) WriteBuffer PK conflict
-          if (!skipBufferCheck) {
-            // Use raw pkValue for buffer check to ensure type matching (e.g. int vs String)
-            final conflictId = writeBuf.hasUniqueKeyOwnedByOther(
-              table,
-              IndexUid('pk'),
-              pkValue,
-              isUpdate ? pk : null,
-              transactionId: txId,
-            );
-            if (conflictId != null) {
-              violations[i] = UniqueViolation(
-                tableName: table.tableName,
-                fields: [primaryKey],
-                value: pk,
-                indexName: IndexName('pk'),
-                existingPrimaryKey: conflictId,
-              );
-              if (resolveInPlace) {
-                records[i][primaryKey] = pkValue;
-              }
-            }
+          if (!bypassDiskPkCheck) {
+            pkList.add(pk);
           }
         }
       }
 
       if (pkList.isNotEmpty && !bypassDiskPkCheck) {
-        final Set<String> existing;
-        if (isMemoryMode) {
-          final set = <String>{};
-          for (final pk in pkList) {
-            final y = yieldController.maybeYield();
-            if (y != null) await y;
-            if (_dataStore.tableDataManager.hasTableRecord(table, pk)) {
-              set.add(pk);
+        try {
+          final Set<String> existing;
+          if (isMemoryMode) {
+            final set = <String>{};
+            for (final pk in pkList) {
+              final y = yieldController.maybeYield();
+              if (y != null) await y;
+              if (_dataStore.tableDataManager.hasTableRecord(table, pk)) {
+                set.add(pk);
+              }
+            }
+            existing = set;
+          } else if (pkList.length == 1) {
+            final singlePk = pkList.first;
+            final exists = await _dataStore.tableTreePartitionManager
+                    ?.existsPrimaryKey(table, singlePk,
+                        schemaOverride: schema) ??
+                false;
+            existing = exists ? <String>{singlePk} : const <String>{};
+          } else {
+            existing = await _dataStore.tableTreePartitionManager
+                    ?.existingPrimaryKeysBatch(table, pkList) ??
+                <String>{};
+          }
+
+          if (existing.isNotEmpty) {
+            for (int i = 0; i < records.length; i++) {
+              final y = yieldController.maybeYield();
+              if (y != null) await y;
+              if (violations[i] != null) continue;
+              final rawPkVal = records[i][primaryKey];
+              final pk = rawPkVal?.toString();
+              if (pk == null || pk.isEmpty) continue;
+              if (existing.contains(pk) &&
+                  !_isPrimaryKeyHiddenByDeleteOverlay(
+                    table,
+                    pk,
+                    transactionId: txId,
+                  )) {
+                violations[i] = UniqueViolation(
+                  tableName: table.tableName,
+                  fields: [primaryKey],
+                  value: rawPkVal,
+                  indexName: IndexName('pk'),
+                  existingPrimaryKey: pk,
+                );
+                if (resolveInPlace) {
+                  records[i][primaryKey] = rawPkVal;
+                }
+              }
             }
           }
-          existing = set;
-        } else {
-          existing = await _dataStore.tableTreePartitionManager
-                  ?.existingPrimaryKeysBatch(table, pkList) ??
-              <String>{};
-        }
-
-        if (existing.isNotEmpty) {
+        } catch (e) {
+          Logger.warn(
+            'Primary key uniqueness check failed for ${table.tableName}: $e',
+          );
+          final pkSet = pkList.toSet();
           for (int i = 0; i < records.length; i++) {
             final y = yieldController.maybeYield();
             if (y != null) await y;
             if (violations[i] != null) continue;
-            final pk = records[i][primaryKey]?.toString();
-            if (pk == null || pk.isEmpty) continue;
-            if (existing.contains(pk) &&
-                !_isPrimaryKeyHiddenByDeleteOverlay(
-                  table,
-                  pk,
-                  transactionId: txId,
-                )) {
+            final rawPkVal = records[i][primaryKey];
+            final pk = rawPkVal?.toString();
+            if (pk != null && pkSet.contains(pk)) {
               violations[i] = UniqueViolation(
                 tableName: table.tableName,
                 fields: [primaryKey],
-                value: pk,
+                value: rawPkVal,
                 indexName: IndexName('pk'),
                 existingPrimaryKey: pk,
               );
-              if (resolveInPlace) {
-                records[i][primaryKey] = pk;
-              }
             }
           }
         }
+      }
+
+      if (records.length == 1 && violations[0] != null) {
+        return violations;
       }
     }
 
@@ -2889,10 +2570,12 @@ class IndexManager {
 
         final recordId = r[primaryKey]?.toString();
 
-        // 3. Intra-batch conflict check
-        if (batchSeen.containsKey(canKey)) {
+        // 3. Intra-batch conflict check (use value-equality key for composite lists)
+        final Object batchKey =
+            canKey is List ? _CompositeBatchKey(canKey) : canKey as Object;
+        if (batchSeen.containsKey(batchKey)) {
           final existingPk =
-              records[batchSeen[canKey]!][primaryKey]?.toString();
+              records[batchSeen[batchKey]!][primaryKey]?.toString();
           violations[i] = UniqueViolation(
             tableName: table.tableName,
             fields: idx.fields,
@@ -2905,29 +2588,35 @@ class IndexManager {
           }
           continue;
         }
-        batchSeen[canKey] = i;
+        batchSeen[batchKey] = i;
 
         // 4. WriteBuffer conflict check
         if (!skipBufferCheck) {
-          final conflictId = writeBuf.hasUniqueKeyOwnedByOther(
-            table,
-            indexUid,
-            canKey,
-            isUpdate ? recordId : null,
-            transactionId: txId,
-          );
-          if (conflictId != null) {
-            violations[i] = UniqueViolation(
-              tableName: table.tableName,
-              fields: idx.fields,
-              value: canKey,
-              indexName: indexLabel,
-              existingPrimaryKey: conflictId,
+          try {
+            final conflictId = writeBuf.hasUniqueKeyOwnedByOther(
+              table,
+              indexUid,
+              canKey,
+              isUpdate ? recordId : null,
+              transactionId: txId,
             );
-            if (resolveInPlace) {
-              records[i][primaryKey] = conflictId;
+            if (conflictId != null) {
+              violations[i] = UniqueViolation(
+                tableName: table.tableName,
+                fields: idx.fields,
+                value: canKey,
+                indexName: indexLabel,
+                existingPrimaryKey: conflictId,
+              );
+              if (resolveInPlace) {
+                records[i][primaryKey] = conflictId;
+              }
+              continue;
             }
-            continue;
+          } catch (e) {
+            Logger.debug(
+              'WriteBuffer unique index check failed for ${table.tableName}.$indexLabel: $e',
+            );
           }
         }
 
@@ -2946,7 +2635,7 @@ class IndexManager {
                     .get(<dynamic>[table.tableUid, indexUid, ...vals]);
             if (existingPk is String &&
                 existingPk.isNotEmpty &&
-                existingPk != recordId) {
+                !(isUpdate && recordId != null && existingPk == recordId)) {
               violations[i] = UniqueViolation(
                 tableName: table.tableName,
                 fields: idx.fields,
@@ -3001,7 +2690,7 @@ class IndexManager {
             schema: schema,
             fields: idx.fields,
             value: canKey,
-            excludePrimaryKey: recordId,
+            excludePrimaryKey: isUpdate ? recordId : null,
           );
           if (existingPk != null) {
             violations[i] = UniqueViolation(
@@ -3695,22 +3384,482 @@ class IndexManager {
     );
   }
 
-  /// Searches an index using a structured condition, with optimizations for performance and memory.
-  ///
-  /// This method intelligently decides whether to load an entire index into memory
-  /// or search it partition by partition based on the index size and query type.
-  /// It supports equality and range queries with an optional limit to control result size.
-  ///
-  /// @param tableName The name of the table.
-  /// @param indexUid Stable index uid to search.
-  /// @param condition The structured IndexCondition for the search.
-  /// @param limit An optional limit on the number of records to return.
-  /// @param offset An optional offset to skip the first N records.
-  /// @param startAfterKey Optional: keyset cursor (exclusive) for the index key bytes.
-  /// @param reverse When true, scan in descending index-key order.
-  /// @param orderBy An optional list of fields to order by.
-  /// @param bypassCache When true, skip in-memory index caches (safer for large-range scans).
-  /// @return An IndexSearchResult containing the pointers to matching records.
+  static List<dynamic>? _normalizeIndexValues(dynamic v, int n) {
+    if (n <= 0) return const [];
+    if (v is List && v.length == n) return v;
+    if (n == 1) return <dynamic>[v];
+    return null;
+  }
+
+  static Uint8List? _encodeLeadingIndexValues(
+    TableSchema schema,
+    List<String> fields,
+    List<dynamic> vals,
+    bool truncateText,
+  ) {
+    final comps = <Uint8List>[];
+    for (int i = 0; i < vals.length; i++) {
+      final c = schema.encodeFieldComponentToMemComparable(
+        fields[i],
+        vals[i],
+        truncateText: truncateText,
+      );
+      if (c == null) return null;
+      comps.add(c);
+    }
+    return MemComparableKey.encodeTuple(comps);
+  }
+
+  static Uint8List _applyCursorStart(
+    Uint8List originalStart,
+    Uint8List? startAfterKey,
+    bool reverse,
+  ) {
+    if (startAfterKey == null || startAfterKey.isEmpty || reverse) {
+      return originalStart;
+    }
+    final cursorNext = Uint8List(startAfterKey.length + 1);
+    cursorNext.setAll(0, startAfterKey);
+    if (originalStart.isEmpty ||
+        MemComparableKey.compare(cursorNext, originalStart) > 0) {
+      return cursorNext;
+    }
+    return originalStart;
+  }
+
+  static Uint8List _applyCursorEnd(
+    Uint8List originalEnd,
+    Uint8List? startAfterKey,
+    bool reverse,
+  ) {
+    if (startAfterKey == null || startAfterKey.isEmpty || !reverse) {
+      return originalEnd;
+    }
+    if (originalEnd.isEmpty ||
+        MemComparableKey.compare(startAfterKey, originalEnd) < 0) {
+      return startAfterKey;
+    }
+    return originalEnd;
+  }
+
+  static IndexSearchResult _sliceIndexInResult(
+    List<String> pks,
+    List<IndexSearchEntry> entries,
+    int? effectiveOffset,
+    int? limit,
+  ) {
+    List<String> finalPks = pks;
+    List<IndexSearchEntry>? finalEntries = entries.isEmpty ? null : entries;
+    if (effectiveOffset != null && effectiveOffset > 0) {
+      if (effectiveOffset >= finalPks.length) {
+        return IndexSearchResult.empty();
+      }
+      finalPks = finalPks.sublist(effectiveOffset);
+      if (finalEntries != null) {
+        finalEntries = finalEntries.sublist(effectiveOffset);
+      }
+    }
+    if (limit != null && finalPks.length > limit) {
+      finalPks = finalPks.sublist(0, limit);
+      if (finalEntries != null) {
+        finalEntries = finalEntries.sublist(0, limit);
+      }
+    }
+    return finalPks.isEmpty
+        ? IndexSearchResult.empty()
+        : IndexSearchResult(primaryKeys: finalPks, entries: finalEntries);
+  }
+
+  IndexSearchResult? _probeUniqueHotspotSync({
+    required TableContext table,
+    required IndexUid indexUid,
+    required List<dynamic> comps,
+    required bool isUnique,
+    required bool isMemoryMode,
+    required bool hasCursorKey,
+    required bool readFromFileOnly,
+  }) {
+    if (!isUnique) return null;
+    if (hasCursorKey) return IndexSearchResult.empty();
+    final probeKey = comps.length == 1 ? comps.first : comps;
+    if (!readFromFileOnly) {
+      final bufferId = _probeBufferForUniqueIndex(table, indexUid, probeKey);
+      if (bufferId != null) {
+        return IndexSearchResult(primaryKeys: [bufferId]);
+      }
+    }
+    final compositePrefix = <dynamic>[table.tableUid, indexUid, ...comps];
+    final val = _indexDataCache.get(compositePrefix);
+    if (val == null) {
+      return isMemoryMode ? IndexSearchResult.empty() : null;
+    }
+    if (val is! String || val.isEmpty) {
+      return IndexSearchResult.empty();
+    }
+    return IndexSearchResult(primaryKeys: [val]);
+  }
+
+  Future<void> _populateNonUniqueHotspot(
+    TableContext table,
+    IndexUid indexUid,
+    List<dynamic> nativeVal,
+    List<String> primaryKeys,
+  ) async {
+    if (primaryKeys.isEmpty ||
+        (_dataStore.resourceManager?.isLowMemoryMode ?? false)) {
+      return;
+    }
+    final prefixKey = <dynamic>[table.tableUid, indexUid, ...nativeVal];
+    final yc = YieldController('IndexManager.hotspotPopulateNonUnique');
+    for (int i = 0; i < primaryKeys.length; i++) {
+      final y = yc.maybeYield();
+      if (y != null) await y;
+      final pk = primaryKeys[i];
+      _indexDataCache.put(
+        <dynamic>[...prefixKey, pk],
+        true,
+        size: pk.length + 1,
+      );
+    }
+  }
+
+  Future<IndexSearchResult> _searchRangeWithCursor({
+    required TableContext table,
+    required IndexUid indexUid,
+    required IndexMeta meta,
+    required Uint8List startBound,
+    required Uint8List endBound,
+    required Uint8List? startAfterKey,
+    required bool reverse,
+    required int? limit,
+    required int? effectiveOffset,
+    required bool readFromFileOnly,
+  }) {
+    final start = _applyCursorStart(startBound, startAfterKey, reverse);
+    final end = _applyCursorEnd(endBound, startAfterKey, reverse);
+    if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
+      return Future<IndexSearchResult>.value(IndexSearchResult.empty());
+    }
+    return _searchIndexByKeyRangeLogical(
+      table: table,
+      indexUid: indexUid,
+      meta: meta,
+      startKeyInclusive: start,
+      endKeyExclusive: end,
+      reverse: reverse,
+      limit: limit,
+      offset: effectiveOffset,
+      readFromFileOnly: readFromFileOnly,
+    );
+  }
+
+  Future<IndexSearchResult> _searchIndexInBuckets({
+    required TableContext table,
+    required IndexUid indexUid,
+    required IndexMeta meta,
+    required TableSchema schema,
+    required int fieldCount,
+    required List<(List<dynamic>, Uint8List)> items,
+    required bool isMemoryMode,
+    required bool hasCursorKey,
+    required Uint8List? startAfterKey,
+    required bool reverse,
+    required int? limit,
+    required int? effectiveOffset,
+    required bool readFromFileOnly,
+    required bool allowHotspot,
+  }) async {
+    items.sort((a, b) {
+      final cmp = MemComparableKey.compare(a.$2, b.$2);
+      return reverse ? -cmp : cmp;
+    });
+    if (items.length > 1) {
+      int write = 1;
+      for (int i = 1; i < items.length; i++) {
+        if (MemComparableKey.compare(items[i].$2, items[write - 1].$2) != 0) {
+          items[write++] = items[i];
+        }
+      }
+      if (write < items.length) {
+        items.length = write;
+      }
+    }
+
+    final out = <String>[];
+    final entriesOut = <IndexSearchEntry>[];
+    final int need =
+        (limit == null) ? -1 : max(0, limit + (effectiveOffset ?? 0));
+    int remaining = need;
+    final yieldController = YieldController('index_search_in');
+
+    for (int i = 0; i < items.length; i++) {
+      final y = yieldController.maybeYield();
+      if (y != null) await y;
+      if (remaining == 0) break;
+
+      final nativeVal = items[i].$1;
+      final prefix = items[i].$2;
+      final bool isFullUniqueBucket =
+          meta.isUnique && nativeVal.length == fieldCount;
+      final endBound = _upperBoundExclusiveForPrefix(prefix);
+      final start = _applyCursorStart(prefix, startAfterKey, reverse);
+      final end = _applyCursorEnd(endBound, startAfterKey, reverse);
+      if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
+        continue;
+      }
+
+      if (allowHotspot &&
+          isFullUniqueBucket &&
+          MemComparableKey.compare(start, prefix) == 0 &&
+          MemComparableKey.compare(end, endBound) == 0) {
+        final cacheRes = _probeUniqueHotspotSync(
+          table: table,
+          indexUid: indexUid,
+          comps: nativeVal,
+          isUnique: true,
+          isMemoryMode: isMemoryMode,
+          // Bucket range [start, end) is already verified to lie strictly
+          // after the cursor, so probing this bucket is safe under pagination.
+          hasCursorKey: false,
+          readFromFileOnly: readFromFileOnly,
+        );
+        if (cacheRes != null) {
+          out.addAll(cacheRes.primaryKeys);
+          if (cacheRes.entries != null && cacheRes.entries!.isNotEmpty) {
+            entriesOut.addAll(cacheRes.entries!);
+          } else {
+            for (int j = 0; j < cacheRes.primaryKeys.length; j++) {
+              entriesOut.add(IndexSearchEntry(
+                primaryKey: cacheRes.primaryKeys[j],
+                keyBytes: prefix,
+              ));
+            }
+          }
+          if (remaining > 0) {
+            remaining = max(0, need - out.length);
+          }
+          continue;
+        }
+      }
+
+      if (isFullUniqueBucket) {
+        if (MemComparableKey.compare(start, prefix) > 0) continue;
+        final point = await _searchUniquePointLogical(
+          table: table,
+          indexUid: indexUid,
+          meta: meta,
+          schema: schema,
+          encodedPrefix: prefix,
+          probeKey: nativeVal.length == 1 ? nativeVal.first : nativeVal,
+          nativeVal: nativeVal,
+          reverse: reverse,
+          readFromFileOnly: readFromFileOnly,
+        );
+        if (point.primaryKeys.isNotEmpty) {
+          out.addAll(point.primaryKeys);
+          if (point.entries != null && point.entries!.isNotEmpty) {
+            entriesOut.addAll(point.entries!);
+          } else {
+            for (int j = 0; j < point.primaryKeys.length; j++) {
+              entriesOut.add(IndexSearchEntry(
+                primaryKey: point.primaryKeys[j],
+                keyBytes: prefix,
+              ));
+            }
+          }
+          if (remaining > 0) {
+            remaining = max(0, need - out.length);
+            if (remaining <= 0) break;
+          }
+        }
+        continue;
+      }
+
+      final res = await _searchIndexByKeyRangeLogical(
+        table: table,
+        indexUid: indexUid,
+        meta: meta,
+        startKeyInclusive: start,
+        endKeyExclusive: end,
+        reverse: reverse,
+        limit: remaining > 0 ? remaining : null,
+        offset: null,
+        readFromFileOnly: readFromFileOnly,
+      );
+      if (allowHotspot && !readFromFileOnly && !hasCursorKey && need < 0) {
+        await _populateNonUniqueHotspot(
+            table, indexUid, nativeVal, res.primaryKeys);
+      }
+      out.addAll(res.primaryKeys);
+      if (res.entries != null) {
+        entriesOut.addAll(res.entries!);
+      }
+      if (remaining > 0) {
+        remaining = max(0, need - out.length);
+        if (remaining <= 0) break;
+      }
+    }
+
+    return _sliceIndexInResult(out, entriesOut, effectiveOffset, limit);
+  }
+
+  /// Compute `[startBound, endBound)` for comparison / BETWEEN / prefix LIKE,
+  /// unified across single-field and composite-index predicates.
+  /// Returns `(null, null)` to signal empty result, or `fallbackTableScan: true`.
+  static ({Uint8List? start, Uint8List? end, bool tableScan})
+      _computeRangeBounds({
+    required String op,
+    required dynamic value,
+    required dynamic endValue,
+    required TableSchema schema,
+    required List<String> fields,
+    required List<dynamic> prefixValues,
+    required bool truncateText,
+    required bool isComposite,
+  }) {
+    Uint8List? encodeVal(dynamic raw) {
+      if (isComposite) {
+        return _encodeLeadingIndexValues(
+          schema,
+          fields,
+          <dynamic>[...prefixValues, raw],
+          truncateText,
+        );
+      }
+      final vals = _normalizeIndexValues(raw, fields.length);
+      if (vals == null) return null;
+      return _encodeLeadingIndexValues(schema, fields, vals, truncateText);
+    }
+
+    if (op == 'LIKE') {
+      if (value is! String) {
+        return (start: null, end: null, tableScan: true);
+      }
+      final parsed = ValueMatcher.parseOptimizablePrefixLike(value);
+      if (parsed == null || (!parsed.isExact && parsed.literalPrefix.isEmpty)) {
+        return (start: null, end: null, tableScan: true);
+      }
+      Uint8List? prefixStart;
+      Uint8List? prefixEnd;
+      if (isComposite && prefixValues.isNotEmpty) {
+        prefixStart = _encodeLeadingIndexValues(
+          schema,
+          fields,
+          prefixValues,
+          truncateText,
+        );
+        if (prefixStart == null) {
+          return (start: null, end: null, tableScan: false);
+        }
+        prefixEnd = _upperBoundExclusiveForPrefix(prefixStart);
+      }
+      final lit = parsed.literalPrefix;
+      Uint8List? startBytes = encodeVal(lit);
+      Uint8List? endBytes;
+
+      if (startBytes != null) {
+        if (parsed.isExact) {
+          endBytes = _upperBoundExclusiveForPrefix(startBytes);
+        } else if (lit.isNotEmpty) {
+          final nextPrefix = ValueMatcher.incrementUtf16Prefix(lit);
+          if (nextPrefix != null) {
+            endBytes = encodeVal(nextPrefix);
+            if (isComposite && endBytes == null) {
+              return (start: null, end: null, tableScan: false);
+            }
+          } else if (isComposite) {
+            endBytes = prefixEnd ?? Uint8List(0);
+          }
+        }
+      } else if (!isComposite && fields.isNotEmpty) {
+        // Composite index queried by first field LIKE alone
+        final c0 = schema.encodeFieldComponentToMemComparable(
+          fields[0],
+          lit,
+          truncateText: truncateText,
+        );
+        if (c0 != null) {
+          startBytes = MemComparableKey.encodeTuple([c0]);
+          if (parsed.isExact) {
+            endBytes = _upperBoundExclusiveForPrefix(startBytes);
+          } else if (lit.isNotEmpty) {
+            final nextPrefix = ValueMatcher.incrementUtf16Prefix(lit);
+            if (nextPrefix != null) {
+              final c0End = schema.encodeFieldComponentToMemComparable(
+                fields[0],
+                nextPrefix,
+                truncateText: truncateText,
+              );
+              if (c0End != null) {
+                endBytes = MemComparableKey.encodeTuple([c0End]);
+              }
+            }
+          }
+        }
+      }
+
+      if (startBytes == null) {
+        return (start: null, end: null, tableScan: !isComposite);
+      }
+      return (
+        start: startBytes,
+        end: endBytes ?? Uint8List(0),
+        tableScan: false,
+      );
+    }
+
+    Uint8List? prefixStart;
+    Uint8List? prefixEnd;
+    if (isComposite && prefixValues.isNotEmpty) {
+      prefixStart = _encodeLeadingIndexValues(
+        schema,
+        fields,
+        prefixValues,
+        truncateText,
+      );
+      if (prefixStart == null) {
+        return (start: null, end: null, tableScan: false);
+      }
+      prefixEnd = _upperBoundExclusiveForPrefix(prefixStart);
+    }
+
+    if (op == 'BETWEEN') {
+      final s = encodeVal(value);
+      final e = encodeVal(endValue);
+      if (s == null || e == null) {
+        return (start: null, end: null, tableScan: false);
+      }
+      return (
+        start: s,
+        end: _upperBoundExclusiveForPrefix(e),
+        tableScan: false,
+      );
+    }
+
+    if (op == '>' || op == '>=' || op == '<' || op == '<=') {
+      final pivot = encodeVal(value);
+      if (pivot == null) {
+        return (start: null, end: null, tableScan: false);
+      }
+      if (op == '>' || op == '>=') {
+        return (
+          start: op == '>' ? _upperBoundExclusiveForPrefix(pivot) : pivot,
+          end: prefixEnd ?? Uint8List(0),
+          tableScan: false,
+        );
+      }
+      return (
+        start: prefixStart ?? Uint8List(0),
+        end: op == '<=' ? _upperBoundExclusiveForPrefix(pivot) : pivot,
+        tableScan: false,
+      );
+    }
+
+    return (start: null, end: null, tableScan: true);
+  }
+
+  /// Searches an index using a structured condition, with optimizations for
+  /// hotspot caching, cursor pagination, and composite-index predicates.
   Future<IndexSearchResult> searchIndex(
     TableContext table,
     IndexUid indexUid,
@@ -3725,10 +3874,10 @@ class IndexManager {
     final schema = table.schema.name.isNotEmpty
         ? table.schema
         : await _dataStore.tableMetaManager?.getTableSchema(table.tableUid);
-    if (schema == null) return IndexSearchResult.tableScan();
-    if (indexUid.isEmpty) return IndexSearchResult.tableScan();
+    if (schema == null || indexUid.isEmpty) {
+      return IndexSearchResult.tableScan();
+    }
 
-    // Increment index access weight for caching optimization
     if (!readFromFileOnly) {
       _dataStore.weightManager?.incrementAccess(
         WeightType.indexData,
@@ -3736,6 +3885,7 @@ class IndexManager {
         spaceName: _dataStore.currentSpaceName,
       );
     }
+
     try {
       final indexSchema = _findBtreeIndexSchema(schema, indexUid, table: table);
       if (indexSchema == null || indexSchema.fields.isEmpty) {
@@ -3747,8 +3897,6 @@ class IndexManager {
           _dataStore.config.persistenceMode == PersistenceMode.memory;
       final bool metaWasMissing = meta == null;
 
-      // Disk index meta missing: use an empty shell so pending/txn fuse can run.
-      // Gate (empty / tableScan / fall-through) runs after isBuilding heal.
       meta ??= IndexMeta.createEmpty(
         indexUid: indexUid,
         tableUid: table.tableUid,
@@ -3760,7 +3908,6 @@ class IndexManager {
           return IndexSearchResult.tableScan();
         }
         if (!isMemoryMode) {
-          // Heal sticky isBuilding left by crashed non-authority writers.
           Logger.warn(
             'Clearing orphan isBuilding for ${table.tableName}.'
             '${_indexLogLabel(table, indexUid, schema: schema)} '
@@ -3771,8 +3918,6 @@ class IndexManager {
               meta.copyWith(isBuilding: false);
         }
       }
-      // In memory mode, the primary index store is [_indexDataCache], so B+Tree
-      // pointers/entry counts may be unset or stale. We still allow searching.
       if (!isMemoryMode && !_isDiskIndexFileUsable(meta)) {
         final gated = await _gateUnusableDiskIndexSearch(
           table: table,
@@ -3784,544 +3929,104 @@ class IndexManager {
         if (gated != null) return gated;
       }
 
-      Uint8List upperBoundExclusiveForPrefix(Uint8List prefix) =>
-          _upperBoundExclusiveForPrefix(prefix);
-
       final fields = indexSchema.fields;
       final bool isUnique = meta.isUnique;
       final bool truncateText = !isUnique;
-
-      List<dynamic>? normalizeValues(dynamic v, int n) {
-        if (n <= 0) return const [];
-        if (v is List && v.length == n) return v;
-        if (n == 1) return <dynamic>[v];
-        return null;
-      }
-
-      Uint8List? encodeLeadingValues(List<dynamic> vals) {
-        final comps = <Uint8List>[];
-        for (int i = 0; i < vals.length; i++) {
-          final c = schema.encodeFieldComponentToMemComparable(
-            fields[i],
-            vals[i],
-            truncateText: truncateText,
-          );
-          if (c == null) return null;
-          comps.add(c);
-        }
-        return MemComparableKey.encodeTuple(comps);
-      }
-
-      Uint8List? encodePrefix(dynamic raw) {
-        final vals = normalizeValues(raw, fields.length);
-        if (vals == null) return null;
-        return encodeLeadingValues(vals);
-      }
-
-      // Cursor Logic
       final bool hasCursorKey =
           startAfterKey != null && startAfterKey.isNotEmpty;
-
-      // Local helper for nextKey (exclusive -> inclusive switch)
-      Uint8List nextKey(Uint8List key) {
-        final out = Uint8List(key.length + 1);
-        out.setAll(0, key);
-        out[key.length] = 0;
-        return out;
-      }
-
       final int? effectiveOffset = hasCursorKey ? null : offset;
-
-      // Helper to apply cursor lower bound (Forward scan start)
-      Uint8List applyCursorStart(Uint8List originalStart) {
-        if (!hasCursorKey) return originalStart;
-        if (reverse) return originalStart; // Reverse uses cursor as end bound
-
-        // We want strictly AFTER cursor.
-        // startInclusive = nextKey(cursor).
-        // If cursor >= originalStart, we need to bump originalStart to cursor+1.
-        final cursorNext = nextKey(startAfterKey);
-        if (originalStart.isEmpty ||
-            MemComparableKey.compare(cursorNext, originalStart) > 0) {
-          return cursorNext;
-        }
-        return originalStart;
-      }
-
-      // Helper to apply cursor upper bound (Reverse scan end)
-      Uint8List applyCursorEnd(Uint8List originalEnd) {
-        if (!hasCursorKey) return originalEnd;
-        if (!reverse) return originalEnd; // Forward uses cursor as start bound
-
-        // Reverse scan: scan < limit.
-        // We want strictly BEFORE cursor.
-        // Limit (exclusive) = cursor.
-        if (originalEnd.isEmpty ||
-            MemComparableKey.compare(startAfterKey, originalEnd) < 0) {
-          return startAfterKey;
-        }
-        return originalEnd;
-      }
-
       final opUpper = condition.operator.toUpperCase();
 
-      if (opUpper == 'COMPOSITE') {
-        final components = condition.components;
-        if (components == null || components.isEmpty) {
-          return IndexSearchResult.tableScan();
-        }
-        if (components.length > fields.length) {
-          return IndexSearchResult.tableScan();
-        }
+      // Normalize COMPOSITE vs single-condition into a unified predicate view
+      final bool isComposite = opUpper == 'COMPOSITE';
+      final List<dynamic> prefixValues;
+      final String targetOp;
+      final dynamic targetValue;
+      final dynamic targetEndValue;
 
+      if (isComposite) {
+        final components = condition.components;
+        if (components == null ||
+            components.isEmpty ||
+            components.length > fields.length) {
+          return IndexSearchResult.tableScan();
+        }
         for (int i = 0; i < components.length; i++) {
           if (components[i].field != fields[i]) {
             return IndexSearchResult.tableScan();
           }
         }
-
-        final prefixValues = <dynamic>[];
+        prefixValues = <dynamic>[];
         for (int i = 0; i < components.length - 1; i++) {
-          final componentOp = components[i].operator.toUpperCase();
-          if (componentOp != '=') {
+          if (components[i].operator.toUpperCase() != '=') {
             return IndexSearchResult.tableScan();
           }
           prefixValues.add(components[i].value);
         }
-
-        Uint8List? encodePrefixValues(List<dynamic> values) {
-          if (values.isEmpty) return Uint8List(0);
-          return encodeLeadingValues(values);
-        }
-
-        Uint8List? encodeCompositeValues(dynamic tailValue) {
-          final values = <dynamic>[...prefixValues, tailValue];
-          return encodeLeadingValues(values);
-        }
-
-        Uint8List? encodePrefixUpperBound() {
-          if (prefixValues.isEmpty) return Uint8List(0);
-          final prefixBytes = encodePrefixValues(prefixValues);
-          if (prefixBytes == null) return null;
-          return upperBoundExclusiveForPrefix(prefixBytes);
-        }
-
         final last = components.last;
-        final lastOp = last.operator.toUpperCase();
-
-        if (lastOp == '=') {
-          final prefix = encodeCompositeValues(last.value);
-          if (prefix == null) return IndexSearchResult.empty();
-          final start = applyCursorStart(prefix);
-          final end = applyCursorEnd(upperBoundExclusiveForPrefix(prefix));
-
-          if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-            return IndexSearchResult.empty();
-          }
-
-          if (meta.isUnique) {
-            if (hasCursorKey) {
-              // Unique point + cursor: at most one key; cursor means already past it.
-              return IndexSearchResult.empty();
-            }
-            final probeKey = prefixValues.isEmpty
-                ? last.value
-                : <dynamic>[...prefixValues, last.value];
-            final nativeVal = <dynamic>[...prefixValues, last.value];
-            return await _searchUniquePointLogical(
-              table: table,
-              indexUid: indexUid,
-              meta: meta,
-              schema: schema,
-              encodedPrefix: prefix,
-              probeKey: probeKey,
-              nativeVal: nativeVal,
-              reverse: reverse,
-              readFromFileOnly: readFromFileOnly,
-            );
-          }
-
-          return await _searchIndexByKeyRangeLogical(
-            table: table,
-            indexUid: indexUid,
-            meta: meta,
-            startKeyInclusive: start,
-            endKeyExclusive: end,
-            reverse: reverse,
-            limit: limit,
-            offset: effectiveOffset,
-            readFromFileOnly: readFromFileOnly,
-          );
-        }
-
-        if (lastOp == 'IN' && last.value is List) {
-          final items = <(dynamic, Uint8List)>[];
-          for (final value in (last.value as List)) {
-            final prefix = encodeCompositeValues(value);
-            if (prefix != null) {
-              items.add((value, prefix));
-            }
-          }
-          items.sort((a, b) {
-            final cmp = MemComparableKey.compare(a.$2, b.$2);
-            return reverse ? -cmp : cmp;
-          });
-          if (items.isNotEmpty) {
-            final deduped = <(dynamic, Uint8List)>[];
-            for (int i = 0; i < items.length; i++) {
-              if (i == 0 ||
-                  MemComparableKey.compare(items[i].$2, items[i - 1].$2) != 0) {
-                deduped.add(items[i]);
-              }
-            }
-            items
-              ..clear()
-              ..addAll(deduped);
-          }
-
-          final out = <String>[];
-          final entriesOut = <IndexSearchEntry>[];
-          final int need = (limit == null) ? -1 : max(0, limit);
-          int remaining = need;
-          final yieldController = YieldController('index_search_composite_in');
-
-          for (final item in items) {
-            final y5 = yieldController.maybeYield();
-            if (y5 != null) await y5;
-            if (remaining == 0) break;
-
-            if (meta.isUnique) {
-              final start = applyCursorStart(item.$2);
-              final end = applyCursorEnd(upperBoundExclusiveForPrefix(item.$2));
-              if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-                continue;
-              }
-              if (MemComparableKey.compare(start, item.$2) > 0) continue;
-
-              final probeKey = prefixValues.isEmpty
-                  ? item.$1
-                  : <dynamic>[...prefixValues, item.$1];
-              final nativeVal = <dynamic>[...prefixValues, item.$1];
-              final point = await _searchUniquePointLogical(
-                table: table,
-                indexUid: indexUid,
-                meta: meta,
-                schema: schema,
-                encodedPrefix: item.$2,
-                probeKey: probeKey,
-                nativeVal: nativeVal,
-                reverse: reverse,
-                readFromFileOnly: readFromFileOnly,
-              );
-              if (point.primaryKeys.isNotEmpty) {
-                out.addAll(point.primaryKeys);
-                if (point.entries != null) {
-                  entriesOut.addAll(point.entries!);
-                } else {
-                  for (final pk in point.primaryKeys) {
-                    entriesOut.add(
-                        IndexSearchEntry(primaryKey: pk, keyBytes: item.$2));
-                  }
-                }
-                if (remaining > 0) {
-                  remaining -= point.primaryKeys.length;
-                  if (remaining <= 0) break;
-                }
-              }
-              continue;
-            }
-
-            final start = applyCursorStart(item.$2);
-            final end = applyCursorEnd(upperBoundExclusiveForPrefix(item.$2));
-            if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-              continue;
-            }
-
-            final res = await _searchIndexByKeyRangeLogical(
-              table: table,
-              indexUid: indexUid,
-              meta: meta,
-              startKeyInclusive: start,
-              endKeyExclusive: end,
-              reverse: reverse,
-              limit: remaining > 0 ? remaining : null,
-              offset: null,
-              readFromFileOnly: readFromFileOnly,
-            );
-            out.addAll(res.primaryKeys);
-            if (res.entries != null) {
-              entriesOut.addAll(res.entries!);
-            }
-
-            if (remaining > 0) {
-              remaining -= res.primaryKeys.length;
-              if (remaining <= 0) break;
-            }
-          }
-
-          List<String> finalPks = out;
-          List<IndexSearchEntry>? finalEntries =
-              entriesOut.isEmpty ? null : entriesOut;
-
-          if (effectiveOffset != null && effectiveOffset > 0) {
-            if (effectiveOffset >= finalPks.length) {
-              return IndexSearchResult.empty();
-            }
-            finalPks = finalPks.sublist(effectiveOffset);
-            if (finalEntries != null) {
-              finalEntries = finalEntries.sublist(effectiveOffset);
-            }
-          }
-          if (limit != null && finalPks.length > limit) {
-            finalPks = finalPks.sublist(0, limit);
-            if (finalEntries != null) {
-              finalEntries = finalEntries.sublist(0, limit);
-            }
-          }
-
-          return finalPks.isEmpty
-              ? IndexSearchResult.empty()
-              : IndexSearchResult(
-                  primaryKeys: finalPks,
-                  entries: finalEntries,
-                );
-        }
-
-        if (lastOp == 'BETWEEN') {
-          final startPrefix = encodeCompositeValues(last.value);
-          final endPrefix = encodeCompositeValues(last.endValue);
-          if (startPrefix == null || endPrefix == null) {
-            return IndexSearchResult.empty();
-          }
-          final start = applyCursorStart(startPrefix);
-          final end = applyCursorEnd(upperBoundExclusiveForPrefix(endPrefix));
-
-          if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-            return IndexSearchResult.empty();
-          }
-
-          return await _searchIndexByKeyRangeLogical(
-            table: table,
-            indexUid: indexUid,
-            meta: meta,
-            startKeyInclusive: start,
-            endKeyExclusive: end,
-            reverse: reverse,
-            limit: limit,
-            offset: effectiveOffset,
-            readFromFileOnly: readFromFileOnly,
-          );
-        }
-
-        if (lastOp == '>' ||
-            lastOp == '>=' ||
-            lastOp == '<' ||
-            lastOp == '<=') {
-          final pivot = encodeCompositeValues(last.value);
-          if (pivot == null) return IndexSearchResult.empty();
-
-          final prefixStart = encodePrefixValues(prefixValues);
-          final prefixEnd = encodePrefixUpperBound();
-          if (prefixValues.isNotEmpty &&
-              (prefixStart == null || prefixEnd == null)) {
-            return IndexSearchResult.empty();
-          }
-
-          Uint8List startBound;
-          Uint8List endBound;
-          final isLower = lastOp == '>' || lastOp == '>=';
-          if (isLower) {
-            startBound =
-                lastOp == '>' ? upperBoundExclusiveForPrefix(pivot) : pivot;
-            endBound = prefixEnd ?? Uint8List(0);
-          } else {
-            startBound = prefixStart ?? Uint8List(0);
-            endBound =
-                lastOp == '<=' ? upperBoundExclusiveForPrefix(pivot) : pivot;
-          }
-
-          final start = applyCursorStart(startBound);
-          final end = applyCursorEnd(endBound);
-          if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-            return IndexSearchResult.empty();
-          }
-
-          return await _searchIndexByKeyRangeLogical(
-            table: table,
-            indexUid: indexUid,
-            meta: meta,
-            startKeyInclusive: start,
-            endKeyExclusive: end,
-            reverse: reverse,
-            limit: limit,
-            offset: effectiveOffset,
-            readFromFileOnly: readFromFileOnly,
-          );
-        }
-
-        if (lastOp == 'LIKE' && last.value is String) {
-          final pattern = last.value as String;
-          final parsed = ValueMatcher.parseOptimizablePrefixLike(pattern);
-          if (parsed == null ||
-              (!parsed.isExact && parsed.literalPrefix.isEmpty)) {
-            return IndexSearchResult.tableScan();
-          }
-          final fieldPrefix = parsed.literalPrefix;
-
-          final startPrefix = encodeCompositeValues(fieldPrefix);
-          if (startPrefix == null) return IndexSearchResult.empty();
-
-          Uint8List endBound;
-          if (parsed.isExact) {
-            endBound = upperBoundExclusiveForPrefix(startPrefix);
-          } else {
-            final nextPrefix = ValueMatcher.incrementUtf16Prefix(fieldPrefix);
-            if (nextPrefix != null) {
-              final endPrefix = encodeCompositeValues(nextPrefix);
-              if (endPrefix == null) return IndexSearchResult.empty();
-              endBound = endPrefix;
-            } else {
-              final prefixUpper = encodePrefixUpperBound();
-              if (prefixUpper == null) return IndexSearchResult.empty();
-              endBound = prefixUpper;
-            }
-          }
-
-          final start = applyCursorStart(startPrefix);
-          final end = applyCursorEnd(endBound);
-          if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-            return IndexSearchResult.empty();
-          }
-
-          return await _searchIndexByKeyRangeLogical(
-            table: table,
-            indexUid: indexUid,
-            meta: meta,
-            startKeyInclusive: start,
-            endKeyExclusive: end,
-            reverse: reverse,
-            limit: limit,
-            offset: effectiveOffset,
-            readFromFileOnly: readFromFileOnly,
-          );
-        }
-
-        return IndexSearchResult.tableScan();
+        targetOp = last.operator.toUpperCase();
+        targetValue = last.value;
+        targetEndValue = last.endValue;
+      } else {
+        prefixValues = const <dynamic>[];
+        targetOp = opUpper;
+        targetValue = condition.value;
+        targetEndValue = condition.endValue;
       }
 
-      // Cache Check Helper
-      // Returns null if cache not available or not applicable
-      // Returns IndexSearchResult if cache used (empty or populated)
-      Future<IndexSearchResult?> checkCache(
-          dynamic prefix, dynamic start, dynamic end) async {
-        // Equality/Point Lookup
-        if (prefix != null && start == null && end == null) {
-          if (hasCursorKey && isUnique) {
-            return IndexSearchResult.empty();
-          }
-
-          final List<dynamic> comps = prefix is List ? prefix : [prefix];
-          final compositePrefix = <dynamic>[table.tableUid, indexUid, ...comps];
-
-          if (isUnique) {
-            final probeKey = comps.length == 1 ? comps.first : comps;
-
-            // Pending/txn unique ownership wins over hotspot.
-            if (!readFromFileOnly) {
-              final bufferId =
-                  _probeBufferForUniqueIndex(table, indexUid, probeKey);
-              if (bufferId != null) {
-                return IndexSearchResult(primaryKeys: [bufferId]);
-              }
-            }
-
-            final val = _indexDataCache.get(compositePrefix);
-            if (val == null) {
-              // Memory mode must not fall back to disk; cache miss means "not found".
-              return isMemoryMode ? IndexSearchResult.empty() : null;
-            }
-            if (val is! String || val.isEmpty) {
-              return IndexSearchResult.empty();
-            }
-            // Hotspot is write-path maintained for already-cached keys; unique
-            // ownership probe above covers pending insert/update/delete.
-            return IndexSearchResult(primaryKeys: [val]);
-          }
-        }
-
-        return null;
+      if (targetOp == 'SCAN' && !isComposite) {
+        return await _searchRangeWithCursor(
+          table: table,
+          indexUid: indexUid,
+          meta: meta,
+          startBound: Uint8List(0),
+          endBound: Uint8List(0),
+          startAfterKey: startAfterKey,
+          reverse: reverse,
+          limit: limit,
+          effectiveOffset: effectiveOffset,
+          readFromFileOnly: readFromFileOnly,
+        );
       }
 
-      // Equality
-      if (opUpper == '=') {
-        final List<dynamic>? nativeVal =
-            normalizeValues(condition.value, fields.length);
+      if (targetOp == '=') {
+        final List<dynamic>? nativeVal = isComposite
+            ? <dynamic>[...prefixValues, targetValue]
+            : _normalizeIndexValues(targetValue, fields.length);
         if (nativeVal == null) return IndexSearchResult.empty();
+        final bool isFullUniqueLookup =
+            isUnique && nativeVal.length == fields.length;
 
-        // Check Cache with Native Key
-        // Equality Cache Optimization:
-        final cacheResult = await checkCache(nativeVal, null, null);
-
-        if (cacheResult != null) {
-          if (!hasCursorKey) {
-            return cacheResult;
-          }
-          // Cache Hit with Cursor: Filter in-memory
-          if (isUnique) {
-            // Unique index result is a single PK.
-          } else {
-            final List<String> cachedPks = cacheResult.primaryKeys;
-
-            final List<String> pks = List.of(cachedPks);
-            // Sort by typed primary-key order (length-first for sequential PKs),
-            // matching on-disk / TreeCache non-unique leaf order -- not String.compareTo.
-            final pkMatcher =
-                ValueMatcher.getMatcher(schema.getPrimaryKeyMatcherType());
-            pks.sort((a, b) {
-              final c = pkMatcher(a, b);
-              return reverse ? -c : c;
-            });
-
-            final out = <String>[];
-            final localPrefix = encodePrefix(condition.value);
-
-            if (localPrefix != null) {
-              for (final pk in pks) {
-                final encodedRecordKey = schema.encodePrimaryKeyComponent(pk);
-                final fullKey =
-                    Uint8List(localPrefix.length + encodedRecordKey.length);
-                fullKey.setAll(0, localPrefix);
-                fullKey.setAll(localPrefix.length, encodedRecordKey);
-
-                // Comparison
-                bool include = false;
-                if (reverse) {
-                  // strictly BEFORE cursor
-                  if (MemComparableKey.compare(fullKey, startAfterKey) < 0) {
-                    include = true;
-                  }
-                } else {
-                  // strictly AFTER cursor
-                  if (MemComparableKey.compare(fullKey, startAfterKey) > 0) {
-                    include = true;
-                  }
-                }
-                if (include) out.add(pk);
-              }
-              return IndexSearchResult(primaryKeys: out);
-            }
+        if (isFullUniqueLookup) {
+          if (hasCursorKey) return IndexSearchResult.empty();
+          if (limit != null && limit <= 0) return IndexSearchResult.empty();
+          if (effectiveOffset != null && effectiveOffset > 0) {
+            return IndexSearchResult.empty();
           }
         }
-        final prefix = encodePrefix(condition.value);
+
+        if (!isComposite) {
+          final cacheResult = _probeUniqueHotspotSync(
+            table: table,
+            indexUid: indexUid,
+            comps: nativeVal,
+            isUnique: isFullUniqueLookup,
+            isMemoryMode: isMemoryMode,
+            hasCursorKey: hasCursorKey,
+            readFromFileOnly: readFromFileOnly,
+          );
+          if (cacheResult != null) return cacheResult;
+        }
+
+        final prefix = _encodeLeadingIndexValues(
+          schema,
+          fields,
+          nativeVal,
+          truncateText,
+        );
         if (prefix == null) return IndexSearchResult.empty();
 
-        if (isUnique) {
-          if (hasCursorKey) return IndexSearchResult.empty();
-          // Unique yields at most one row; offset>0 means skip it.
-          if (effectiveOffset != null && effectiveOffset > 0) {
-            return IndexSearchResult.empty();
-          }
-
+        if (isFullUniqueLookup) {
           return await _searchUniquePointLogical(
             table: table,
             indexUid: indexUid,
@@ -4335,400 +4040,103 @@ class IndexManager {
           );
         }
 
-        final end = upperBoundExclusiveForPrefix(prefix);
-        final start = applyCursorStart(prefix);
-        final endEffective = applyCursorEnd(end);
-
-        if (endEffective.isNotEmpty &&
-            MemComparableKey.compare(start, endEffective) >= 0) {
-          return IndexSearchResult.empty();
-        }
-        final res = await _searchIndexByKeyRangeLogical(
+        final res = await _searchRangeWithCursor(
           table: table,
           indexUid: indexUid,
           meta: meta,
-          startKeyInclusive: start,
-          endKeyExclusive: endEffective,
+          startBound: prefix,
+          endBound: _upperBoundExclusiveForPrefix(prefix),
+          startAfterKey: startAfterKey,
           reverse: reverse,
           limit: limit,
-          offset: effectiveOffset,
+          effectiveOffset: effectiveOffset,
           readFromFileOnly: readFromFileOnly,
         );
-
-        if (limit == null &&
+        if (!isComposite &&
+            limit == null &&
             offset == null &&
             !hasCursorKey &&
             !readFromFileOnly) {
-          // Hotspot populate (non-unique): fused visible PKs only.
-          if (!(_dataStore.resourceManager?.isLowMemoryMode ?? false)) {
-            final prefixKey = <dynamic>[table.tableUid, indexUid, ...nativeVal];
-            final yc = YieldController('IndexManager.hotspotPopulateNonUnique');
-            for (final pk in res.primaryKeys) {
-              final y6 = yc.maybeYield();
-              if (y6 != null) await y6;
-              _indexDataCache.put(
-                <dynamic>[...prefixKey, pk],
-                true,
-                size: pk.length + 1,
-              );
-            }
-          }
+          await _populateNonUniqueHotspot(
+              table, indexUid, nativeVal, res.primaryKeys);
         }
-
         return res;
       }
 
-      // BETWEEN (inclusive).
-      if (opUpper == 'BETWEEN') {
-        final startPrefix = encodePrefix(condition.value);
-        final endPrefix = encodePrefix(condition.endValue);
-        if (startPrefix == null || endPrefix == null) {
-          return IndexSearchResult.empty();
-        }
-        final endExclusive = upperBoundExclusiveForPrefix(endPrefix);
-        final start = applyCursorStart(startPrefix);
-        final endEffective = applyCursorEnd(endExclusive);
-
-        if (endEffective.isNotEmpty &&
-            MemComparableKey.compare(start, endEffective) >= 0) {
-          return IndexSearchResult.empty();
-        }
-        return await _searchIndexByKeyRangeLogical(
-          table: table,
-          indexUid: indexUid,
-          meta: meta,
-          startKeyInclusive: start,
-          endKeyExclusive: endEffective,
-          reverse: reverse,
-          limit: limit,
-          offset: effectiveOffset,
-          readFromFileOnly: readFromFileOnly,
-        );
-      }
-
-      // Range comparisons
-      if (opUpper == '>' ||
-          opUpper == '>=' ||
-          opUpper == '<' ||
-          opUpper == '<=') {
-        // Similar to BETWEEN, skip native cache for complex open ranges for now.
-        // Focus on removing explicit MemComparableKey usages.
-        final prefix = encodePrefix(condition.value);
-        if (prefix == null) return IndexSearchResult.empty();
-
-        Uint8List startBound, endBound;
-        bool isLower = (opUpper == '>' || opUpper == '>=');
-
-        if (isLower) {
-          startBound =
-              (opUpper == '>') ? upperBoundExclusiveForPrefix(prefix) : prefix;
-          endBound = Uint8List(0);
-        } else {
-          startBound = Uint8List(0);
-          endBound =
-              (opUpper == '<=') ? upperBoundExclusiveForPrefix(prefix) : prefix;
-        }
-
-        // Apply cursors
-        final start = applyCursorStart(startBound);
-        final endEffective = applyCursorEnd(endBound);
-
-        if (endEffective.isNotEmpty &&
-            MemComparableKey.compare(start, endEffective) >= 0) {
-          return IndexSearchResult.empty();
-        }
-
-        return await _searchIndexByKeyRangeLogical(
-          table: table,
-          indexUid: indexUid,
-          meta: meta,
-          startKeyInclusive: start,
-          endKeyExclusive: endEffective,
-          reverse: reverse,
-          limit: limit,
-          offset: effectiveOffset,
-          readFromFileOnly: readFromFileOnly,
-        );
-      }
-
-      // Full Index Scan (SCAN)
-      if (opUpper == 'SCAN') {
-        final start = applyCursorStart(Uint8List(0));
-        final end = applyCursorEnd(Uint8List(0));
-
-        if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-          return IndexSearchResult.empty();
-        }
-
-        return await _searchIndexByKeyRangeLogical(
-          table: table,
-          indexUid: indexUid,
-          meta: meta,
-          startKeyInclusive: start,
-          endKeyExclusive: end,
-          reverse: reverse,
-          limit: limit,
-          offset: effectiveOffset,
-          readFromFileOnly: readFromFileOnly,
-        );
-      }
-
-      // Prefix LIKE: use index range scan [prefix, nextPrefix) so only matching keys are read (same cost as equality).
-      if (opUpper == 'LIKE' && condition.value is String) {
-        final pattern = condition.value as String;
-        final parsed = ValueMatcher.parseOptimizablePrefixLike(pattern);
-        if (parsed == null ||
-            (!parsed.isExact && parsed.literalPrefix.isEmpty)) {
-          return IndexSearchResult.tableScan();
-        }
-        final prefix = parsed.literalPrefix;
-
-        // Single-field index: encode full key. Composite: encode first field only for range.
-        Uint8List? startBytes = encodePrefix(prefix);
-        Uint8List? endBytes;
-        if (parsed.isExact) {
-          if (startBytes != null) {
-            endBytes = upperBoundExclusiveForPrefix(startBytes);
-          }
-        } else if (prefix.isNotEmpty) {
-          final nextPrefix = ValueMatcher.incrementUtf16Prefix(prefix);
-          if (nextPrefix != null) {
-            endBytes = encodePrefix(nextPrefix);
-          }
-        }
-
-        // Composite index: encodePrefix(prefix) returns null (needs n components). Use first field only.
-        if (startBytes == null && fields.isNotEmpty) {
-          final c0 = schema.encodeFieldComponentToMemComparable(
-            fields[0],
-            prefix,
-            truncateText: truncateText,
+      if (targetOp == 'IN' && targetValue is List) {
+        if (limit != null && limit <= 0) return IndexSearchResult.empty();
+        final items = <(List<dynamic>, Uint8List)>[];
+        final encodeYc = YieldController('index_search_in_encode');
+        for (int i = 0; i < targetValue.length; i++) {
+          final y = encodeYc.maybeYield();
+          if (y != null) await y;
+          final v = targetValue[i];
+          final nativeVal = isComposite
+              ? <dynamic>[...prefixValues, v]
+              : _normalizeIndexValues(v, fields.length);
+          if (nativeVal == null) continue;
+          final prefix = _encodeLeadingIndexValues(
+            schema,
+            fields,
+            nativeVal,
+            truncateText,
           );
-          if (c0 != null) {
-            startBytes = MemComparableKey.encodeTuple([c0]);
-            if (parsed.isExact) {
-              endBytes = upperBoundExclusiveForPrefix(startBytes);
-            } else if (prefix.isNotEmpty) {
-              final nextPrefix = ValueMatcher.incrementUtf16Prefix(prefix);
-              if (nextPrefix != null) {
-                final c0End = schema.encodeFieldComponentToMemComparable(
-                  fields[0],
-                  nextPrefix,
-                  truncateText: truncateText,
-                );
-                if (c0End != null) {
-                  endBytes = MemComparableKey.encodeTuple([c0End]);
-                }
-              }
-            }
+          if (prefix != null) {
+            items.add((nativeVal, prefix));
           }
         }
-
-        if (startBytes != null) {
-          final start = applyCursorStart(startBytes);
-          final end = applyCursorEnd(endBytes ?? Uint8List(0));
-
-          if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-            return IndexSearchResult.empty();
-          }
-
-          return await _searchIndexByKeyRangeLogical(
-            table: table,
-            indexUid: indexUid,
-            meta: meta,
-            startKeyInclusive: start,
-            endKeyExclusive: end,
-            reverse: reverse,
-            limit: limit,
-            offset: effectiveOffset,
-            readFromFileOnly: readFromFileOnly,
-          );
-        }
-        return IndexSearchResult.tableScan();
-      }
-
-      if (opUpper == 'IN' && condition.value is List) {
-        // Prepare (value, nativeVal, prefix) triplets
-        final items = <(dynamic, List<dynamic>, Uint8List)>[];
-        for (final v in (condition.value as List)) {
-          final nativeVal = normalizeValues(v, fields.length);
-          if (nativeVal != null) {
-            final prefix = encodeLeadingValues(nativeVal);
-            if (prefix != null) {
-              items.add((v, nativeVal, prefix));
-            }
-          }
-        }
-
-        // Sort based on index order (forward or reverse)
-        // This ensures meaningful cursor traversal across the IN-list buckets.
-        items.sort((a, b) {
-          final cmp = MemComparableKey.compare(a.$3, b.$3);
-          return reverse ? -cmp : cmp;
-        });
-
-        // Unique values only (consecutive)
-        if (items.isNotEmpty) {
-          final uniqueItems = <(dynamic, List<dynamic>, Uint8List)>[];
-          for (int i = 0; i < items.length; i++) {
-            if (i == 0 ||
-                MemComparableKey.compare(items[i].$3, items[i - 1].$3) != 0) {
-              uniqueItems.add(items[i]);
-            }
-          }
-          items.clear();
-          items.addAll(uniqueItems);
-        }
-
-        final out = <String>[];
-        final entriesOut = <IndexSearchEntry>[];
-        final int need = (limit == null) ? -1 : max(0, limit);
-        int remaining = need;
-        final yieldController = YieldController('index_search_in');
-
-        for (final item in items) {
-          final nativeVal = item.$2;
-          final prefix = item.$3;
-
-          final y7 = yieldController.maybeYield();
-          if (y7 != null) await y7;
-          if (remaining == 0) break;
-
-          final endBound = upperBoundExclusiveForPrefix(prefix);
-          final start = applyCursorStart(prefix);
-          final end = applyCursorEnd(endBound);
-
-          // If range is invalid (fully behind cursor), skip
-          if (end.isNotEmpty && MemComparableKey.compare(start, end) >= 0) {
-            continue;
-          }
-
-          bool usedCache = false;
-
-          // Try Cache with Native Key (ONLY if full bucket scan is requested)
-          // i.e., start == prefix AND end == endBound (no cursor slicing in this bucket)
-          if (MemComparableKey.compare(start, prefix) == 0 &&
-              MemComparableKey.compare(end, endBound) == 0) {
-            final cacheRes = await checkCache(nativeVal, null, null);
-            if (cacheRes != null) {
-              out.addAll(cacheRes.primaryKeys);
-              usedCache = true;
-            }
-          }
-
-          if (!usedCache) {
-            if (isUnique) {
-              // For unique index, if cursor > prefix, 'start' will be > 'prefix', so we skip.
-              if (MemComparableKey.compare(start, prefix) > 0) continue;
-
-              final point = await _searchUniquePointLogical(
-                table: table,
-                indexUid: indexUid,
-                meta: meta,
-                schema: schema,
-                encodedPrefix: prefix,
-                probeKey: nativeVal.length == 1 ? nativeVal.first : nativeVal,
-                nativeVal: nativeVal,
-                reverse: reverse,
-                readFromFileOnly: readFromFileOnly,
-              );
-              if (point.primaryKeys.isNotEmpty) {
-                final pk = point.primaryKeys.first;
-                out.add(pk);
-                if (point.entries != null && point.entries!.isNotEmpty) {
-                  entriesOut.add(point.entries!.first);
-                } else {
-                  entriesOut
-                      .add(IndexSearchEntry(primaryKey: pk, keyBytes: prefix));
-                }
-                if (remaining > 0) remaining--;
-              }
-            } else {
-              // Range Scan -- fuses file + pending/txn unless readFromFileOnly.
-              final res = await _searchIndexByKeyRangeLogical(
-                table: table,
-                indexUid: indexUid,
-                meta: meta,
-                startKeyInclusive: start,
-                endKeyExclusive: end,
-                reverse: reverse,
-                limit: remaining > 0 ? remaining : null,
-                offset: null, // Offset is handled globally for IN
-                readFromFileOnly: readFromFileOnly,
-              );
-
-              // Hotspot: only full-bucket fused results. Never cache file-only
-              // (skips pending merge) or limit-truncated pages -- both poison
-              // later cache hits with incomplete/stale PKs.
-              if (!readFromFileOnly &&
-                  !hasCursorKey &&
-                  need < 0 &&
-                  !(_dataStore.resourceManager?.isLowMemoryMode ?? false) &&
-                  res.primaryKeys.isNotEmpty) {
-                final prefixKey = <dynamic>[
-                  table.tableUid,
-                  indexUid,
-                  ...nativeVal
-                ];
-                final yc =
-                    YieldController('IndexManager.hotspotPopulateNonUniqueIn');
-                for (final pk in res.primaryKeys) {
-                  final y8 = yc.maybeYield();
-                  if (y8 != null) await y8;
-                  _indexDataCache.put(
-                    <dynamic>[...prefixKey, pk],
-                    true,
-                    size: pk.length + 1,
-                  );
-                }
-              }
-
-              out.addAll(res.primaryKeys);
-              if (res.entries != null) {
-                entriesOut.addAll(res.entries!);
-              }
-
-              if (remaining > 0) {
-                remaining -= res.primaryKeys.length;
-                if (remaining <= 0) break;
-              }
-            }
-          }
-
-          if (remaining > 0) {
-            remaining = max(0, need - out.length);
-          }
-        }
-
-        // Final Filter
-        List<String> finalPks = out;
-        List<IndexSearchEntry>? finalEntries =
-            entriesOut.isEmpty ? null : entriesOut;
-
-        if (effectiveOffset != null && effectiveOffset > 0) {
-          if (effectiveOffset >= finalPks.length) {
-            return IndexSearchResult.empty();
-          }
-          finalPks = finalPks.sublist(effectiveOffset);
-          if (finalEntries != null) {
-            finalEntries = finalEntries.sublist(effectiveOffset);
-          }
-        }
-        if (limit != null && finalPks.length > limit) {
-          finalPks = finalPks.sublist(0, limit);
-          if (finalEntries != null) {
-            finalEntries = finalEntries.sublist(0, limit);
-          }
-        }
-
-        if (finalPks.isEmpty) return IndexSearchResult.empty();
-        return IndexSearchResult(
-          primaryKeys: finalPks,
-          entries: finalEntries,
+        return await _searchIndexInBuckets(
+          table: table,
+          indexUid: indexUid,
+          meta: meta,
+          schema: schema,
+          fieldCount: fields.length,
+          items: items,
+          isMemoryMode: isMemoryMode,
+          hasCursorKey: hasCursorKey,
+          startAfterKey: startAfterKey,
+          reverse: reverse,
+          limit: limit,
+          effectiveOffset: effectiveOffset,
+          readFromFileOnly: readFromFileOnly,
+          allowHotspot: !isComposite,
         );
       }
 
-      // LIKE / != / others: fallback to table scan for correctness.
+      if (targetOp == 'BETWEEN' ||
+          targetOp == '>' ||
+          targetOp == '>=' ||
+          targetOp == '<' ||
+          targetOp == '<=' ||
+          targetOp == 'LIKE') {
+        final bounds = _computeRangeBounds(
+          op: targetOp,
+          value: targetValue,
+          endValue: targetEndValue,
+          schema: schema,
+          fields: fields,
+          prefixValues: prefixValues,
+          truncateText: truncateText,
+          isComposite: isComposite,
+        );
+        if (bounds.tableScan) return IndexSearchResult.tableScan();
+        if (bounds.start == null || bounds.end == null) {
+          return IndexSearchResult.empty();
+        }
+        return await _searchRangeWithCursor(
+          table: table,
+          indexUid: indexUid,
+          meta: meta,
+          startBound: bounds.start!,
+          endBound: bounds.end!,
+          startAfterKey: startAfterKey,
+          reverse: reverse,
+          limit: limit,
+          effectiveOffset: effectiveOffset,
+          readFromFileOnly: readFromFileOnly,
+        );
+      }
+
       return IndexSearchResult.tableScan();
     } catch (e) {
       Logger.error('searchIndex failed', rawError: e);
@@ -4815,19 +4223,26 @@ class IndexManager {
   }
 }
 
-class _UniqueConstraint {
-  final List<String> fields;
-  final dynamic value;
-  final IndexUid indexUid;
-  final IndexName indexName;
-  // fast-path canonical key for write buffer check (raw value or List)
-  final dynamic canonicalKey;
+/// Value-equality wrapper for composite unique index keys inside batch-seen maps.
+final class _CompositeBatchKey {
+  final List<dynamic> values;
+  final int _hash;
 
-  _UniqueConstraint({
-    required this.fields,
-    required this.value,
-    required this.indexUid,
-    required this.indexName,
-    this.canonicalKey,
-  });
+  _CompositeBatchKey(this.values) : _hash = Object.hashAll(values);
+
+  @override
+  int get hashCode => _hash;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _CompositeBatchKey) return false;
+    final a = values;
+    final b = other.values;
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 }

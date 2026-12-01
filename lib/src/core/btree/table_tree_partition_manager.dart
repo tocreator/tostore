@@ -1,17 +1,11 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:path/path.dart' as p;
-
 import '../../handler/encryption.dart';
 import '../../handler/logger.dart';
 import '../../handler/memcomparable.dart';
-import '../../handler/parallel_processor.dart';
 import '../../handler/platform_byte_data.dart';
-import '../../interface/storage_interface.dart';
-import '../../model/data_store_config.dart';
 import '../../model/db_exception.dart';
-import '../../model/encoder_config.dart';
 import '../../model/global_config.dart';
 import '../../model/meta_info.dart';
 import '../../model/parallel_journal_entry.dart';
@@ -23,18 +17,16 @@ import '../../model/table_schema.dart';
 import '../../model/value_ref.dart';
 import '../codec/binary_schema_codec.dart';
 import '../codec/meta_binary_codec.dart';
-import '../compute/btree_page_encode_batch_runner.dart';
 import '../compute/compute_batch_planner.dart';
 import '../compute/compute_manager.dart';
-import '../compute/compute_tasks.dart';
 import '../compute/cpu_work_chunk.dart';
 import '../compute/table_record_encode_compute.dart';
-import '../compute/workload_scheduler.dart';
 import '../compute/yield_controller.dart';
 import '../engine/data_store_impl.dart';
 import '../storage/storage_adapter.dart';
 import '../storage/store_page.dart';
 import '../txn/page_redo_log_codec.dart';
+import 'btree_partition_engine.dart';
 import 'overflow_manager.dart';
 import 'overflow_pack_session.dart';
 import 'toast_planner.dart';
@@ -49,7 +41,6 @@ import 'tree_cache.dart';
 /// NOTE: This is an initial implementation focused on correctness + batch-friendly IO.
 final class TableTreePartitionManager {
   final DataStoreImpl _dataStore;
-  DataStoreConfig get _config => _dataStore.config;
   StorageAdapter get _storage => _dataStore.storage;
   static const int _recordEncodeMinUsefulTaskItems = 256;
 
@@ -596,8 +587,12 @@ final class TableTreePartitionManager {
 
   /// Get partition file path using the dirIndex from [TableContext].
   String _partitionFilePath(
-      TableContext table, TableDataMeta meta, int partitionNo) {
-    final count = meta.btreePartitionCount;
+    TableContext table,
+    TableDataMeta meta,
+    int partitionNo, {
+    int? partitionCountOverride,
+  }) {
+    final count = partitionCountOverride ?? meta.btreePartitionCount;
     if (partitionNo < 0 || partitionNo >= count) {
       throw DbException([
         GeneralStatus(
@@ -610,18 +605,6 @@ final class TableTreePartitionManager {
         .getPartitionFilePathByContext(table, partitionNo);
   }
 
-  TableDataMeta _rotatePartition(TableDataMeta state) {
-    final currentCount = state.btreePartitionCount;
-    return state.copyWith(
-      btreePartitionCount: currentCount + 1,
-      // Reserve pageNo=0 for partition meta page.
-      btreeNextPageNo: TableDataMeta.firstDataPageNo,
-    );
-  }
-
-  TableDataMeta _consumeNextPageNo(TableDataMeta state) =>
-      state.copyWith(btreeNextPageNo: state.btreeNextPageNo + 1);
-
   Future<BTreeLeafPage> _readLeafPage(
     TableContext table,
     TableDataMeta meta,
@@ -630,81 +613,47 @@ final class TableTreePartitionManager {
     int? encryptionKeyId,
     Map<String, BTreeLeafPage>? localCache,
     bool readFromFileOnly = false,
-  }) async {
-    final tableName = table.tableName;
-    final tableUid = table.tableUid;
-    if (ptr.isNull) return BTreeLeafPage.empty();
-
-    // Check local cache first (for writeChanges batch consistency)
+    int? partitionCountOverride,
+  }) {
+    if (ptr.isNull) {
+      return Future<BTreeLeafPage>.value(BTreeLeafPage.empty());
+    }
+    String? localKey;
     if (localCache != null) {
-      final k = keyOfPtr(ptr);
-      final cached = localCache[k];
-      if (cached != null) return cached;
+      localKey = BTreePartitionOps.keyOfPtr(ptr);
+      final local = localCache[localKey];
+      if (local != null) return Future<BTreeLeafPage>.value(local);
     }
-
-    // Check instance-level cache
-    final instanceCached =
-        _leafPageCache.getPoint3(tableUid, ptr.partitionNo, ptr.pageNo);
-    if (instanceCached != null) {
-      // Copy to local cache if provided
-      if (localCache != null) {
-        localCache[keyOfPtr(ptr)] = instanceCached;
+    if (!readFromFileOnly) {
+      final cached =
+          _leafPageCache.getPoint3(table.tableUid, ptr.partitionNo, ptr.pageNo);
+      if (cached != null) {
+        if (localCache != null) localCache[localKey!] = cached;
+        return Future<BTreeLeafPage>.value(cached);
       }
-      return instanceCached;
     }
-
-    // Cache miss: read from disk
-    final count = meta.btreePartitionCount;
-    if (ptr.partitionNo < 0 || ptr.partitionNo >= count) {
-      return BTreeLeafPage.empty();
-    }
-    final path = _partitionFilePath(table, meta, ptr.partitionNo);
-    final offset = ptr.pageNo * _dataStore.configuredPageSize;
-    final raw = await _storage.readAsBytesAt(path, offset,
-        length: _dataStore.configuredPageSize);
-    if (raw.isEmpty) return BTreeLeafPage.empty();
-    try {
-      final parsed = StorePageIO.parsePageBytes(raw);
-      if (parsed.type == StorePageType.free) return BTreeLeafPage.empty();
-      if (parsed.type != StorePageType.leaf) return BTreeLeafPage.empty();
-      final payload = StorePageCodec.decodePayload(
-        parsed.encodedPayload,
-        encryptionManager: _dataStore.encryptionManager,
-        encryptionKey: encryptionKey,
-        encryptionKeyId: encryptionKeyId,
-        aad: _aad(ptr, parsed.type),
-      );
-      final leaf =
-          BTreeLeafPage.tryDecodePayload(payload) ?? BTreeLeafPage.empty();
-
-      // Cache the page (both local and instance-level).
-      // Instance put is putIfAbsent -- never stomp writeChanges-published pages.
-      if (leaf.keys.isNotEmpty) {
-        if (localCache != null) {
-          localCache[keyOfPtr(ptr)] = leaf;
-        }
-        if (!readFromFileOnly) {
-          _offerLeafPageFromFile(tableUid, ptr, leaf);
-        }
-      }
-      return leaf;
-    } catch (e) {
-      throw DbException.forceWrap(
-        e,
-        forceType: ResultType.sysIoDataCorrupted,
-        message:
-            'Corrupted B+Tree leaf page: table=$tableName ptr=$ptr path=$path offset=$offset err=$e',
-      );
-    }
-  }
-
-  Uint8List _aad(TreePagePtr ptr, StorePageType type) {
-    // AAD = [partitionNo:i32][pageNo:i32][type:u8]
-    final bd = ByteData(9);
-    bd.setInt32(0, ptr.partitionNo, Endian.little);
-    bd.setInt32(4, ptr.pageNo, Endian.little);
-    bd.setUint8(8, type.index);
-    return bd.buffer.asUint8List();
+    return BTreePartitionOps.readLeafPage(
+      dataStore: _dataStore,
+      storage: _storage,
+      partitionCount: partitionCountOverride ?? meta.btreePartitionCount,
+      ptr: ptr,
+      resolvePath: (pNo) => _partitionFilePath(
+        table,
+        meta,
+        pNo,
+        partitionCountOverride: partitionCountOverride,
+      ),
+      lookupInstanceCache: (p) =>
+          _leafPageCache.getPoint3(table.tableUid, p.partitionNo, p.pageNo),
+      offerFromFile: (p, leaf) =>
+          _offerLeafPageFromFile(table.tableUid, p, leaf),
+      errorContext: () => 'table=${table.tableName}',
+      corruptResultType: ResultType.sysIoDataCorrupted,
+      encryptionKey: encryptionKey,
+      encryptionKeyId: encryptionKeyId,
+      localCache: localCache,
+      readFromFileOnly: readFromFileOnly,
+    );
   }
 
   Future<BTreeInternalPage> _readInternalPage(
@@ -715,74 +664,46 @@ final class TableTreePartitionManager {
     int? encryptionKeyId,
     Map<String, BTreeInternalPage>? localCache,
     bool readFromFileOnly = false,
-  }) async {
-    final tableName = table.tableName;
-    final tableUid = table.tableUid;
-    if (ptr.isNull) return BTreeInternalPage.empty();
-
-    // Check local cache first (for writeChanges batch consistency)
+    int? partitionCountOverride,
+  }) {
+    if (ptr.isNull) {
+      return Future<BTreeInternalPage>.value(BTreeInternalPage.empty());
+    }
+    String? localKey;
     if (localCache != null) {
-      final k = keyOfPtr(ptr);
-      final cached = localCache[k];
-      if (cached != null) return cached;
+      localKey = BTreePartitionOps.keyOfPtr(ptr);
+      final local = localCache[localKey];
+      if (local != null) return Future<BTreeInternalPage>.value(local);
     }
-
-    // Check instance-level cache
-    final instanceCached =
-        _internalPageCache.getPoint3(tableUid, ptr.partitionNo, ptr.pageNo);
-    if (instanceCached != null) {
-      // Copy to local cache if provided
-      if (localCache != null) {
-        localCache[keyOfPtr(ptr)] = instanceCached;
+    if (!readFromFileOnly) {
+      final cached = _internalPageCache.getPoint3(
+          table.tableUid, ptr.partitionNo, ptr.pageNo);
+      if (cached != null) {
+        if (localCache != null) localCache[localKey!] = cached;
+        return Future<BTreeInternalPage>.value(cached);
       }
-      return instanceCached;
     }
-
-    // Cache miss: read from disk
-    final count = meta.btreePartitionCount;
-    if (ptr.partitionNo < 0 || ptr.partitionNo >= count) {
-      return BTreeInternalPage.empty();
-    }
-    final path = _partitionFilePath(table, meta, ptr.partitionNo);
-    final offset = ptr.pageNo * _dataStore.configuredPageSize;
-    final raw = await _storage.readAsBytesAt(path, offset,
-        length: _dataStore.configuredPageSize);
-    if (raw.isEmpty) return BTreeInternalPage.empty();
-    try {
-      final parsed = StorePageIO.parsePageBytes(raw);
-      if (parsed.type == StorePageType.free) return BTreeInternalPage.empty();
-      if (parsed.type != StorePageType.internal) {
-        return BTreeInternalPage.empty();
-      }
-      final payload = StorePageCodec.decodePayload(
-        parsed.encodedPayload,
-        encryptionManager: _dataStore.encryptionManager,
-        encryptionKey: encryptionKey,
-        encryptionKeyId: encryptionKeyId,
-        aad: _aad(ptr, parsed.type),
-      );
-      final page = BTreeInternalPage.tryDecodePayload(payload) ??
-          BTreeInternalPage.empty();
-
-      // Cache the page (both local and instance-level).
-      // Instance put is putIfAbsent -- never stomp writeChanges-published pages.
-      if (page.children.isNotEmpty) {
-        if (localCache != null) {
-          localCache[keyOfPtr(ptr)] = page;
-        }
-        if (!readFromFileOnly) {
-          _offerInternalPageFromFile(tableUid, ptr, page);
-        }
-      }
-      return page;
-    } catch (e) {
-      throw DbException.forceWrap(
-        e,
-        forceType: ResultType.engError,
-        message:
-            'Corrupted B+Tree internal page: table=$tableName ptr=$ptr path=$path offset=$offset err=$e',
-      );
-    }
+    return BTreePartitionOps.readInternalPage(
+      dataStore: _dataStore,
+      storage: _storage,
+      partitionCount: partitionCountOverride ?? meta.btreePartitionCount,
+      ptr: ptr,
+      resolvePath: (pNo) => _partitionFilePath(
+        table,
+        meta,
+        pNo,
+        partitionCountOverride: partitionCountOverride,
+      ),
+      lookupInstanceCache: (p) =>
+          _internalPageCache.getPoint3(table.tableUid, p.partitionNo, p.pageNo),
+      offerFromFile: (p, page) =>
+          _offerInternalPageFromFile(table.tableUid, p, page),
+      errorContext: () => 'table=${table.tableName}',
+      encryptionKey: encryptionKey,
+      encryptionKeyId: encryptionKeyId,
+      localCache: localCache,
+      readFromFileOnly: readFromFileOnly,
+    );
   }
 
   TreePagePtr? _locateLeafForKeySync(
@@ -921,32 +842,22 @@ final class TableTreePartitionManager {
     Uint8List? encryptionKey,
     int? encryptionKeyId,
     bool readFromFileOnly = false,
-  }) async {
-    if (meta.btreeRoot.isNull) return meta.btreeFirstLeaf;
-    final height = meta.btreeHeight;
-    if (height <= 0) return meta.btreeRoot;
-    TreePagePtr cur = meta.btreeRoot;
-    for (int depth = height; depth > 0; depth--) {
-      try {
-        final node = await _readInternalPage(table, meta, cur,
-            encryptionKey: encryptionKey,
-            encryptionKeyId: encryptionKeyId,
-            readFromFileOnly: readFromFileOnly);
-        if (node.children.isEmpty) return meta.btreeFirstLeaf;
-        final idx = node.childIndexForKey(keyBytes);
-        if (idx < 0 || idx >= node.children.length) {
-          return meta.btreeFirstLeaf;
-        }
-        cur = node.children[idx];
-      } catch (e) {
-        Logger.warn(
-          'Failed to descend internal node for table ${table.tableName} at $cur: $e; falling back to first leaf.',
-        );
-        return meta.btreeFirstLeaf;
-      }
-    }
-    return cur;
-  }
+  }) =>
+      BTreePartitionOps.locateLeafForKey(
+        root: meta.btreeRoot,
+        firstLeaf: meta.btreeFirstLeaf,
+        height: meta.btreeHeight,
+        keyBytes: keyBytes,
+        readInternal: (cur) => _readInternalPage(
+          table,
+          meta,
+          cur,
+          encryptionKey: encryptionKey,
+          encryptionKeyId: encryptionKeyId,
+          readFromFileOnly: readFromFileOnly,
+        ),
+        logContext: 'table ${table.tableName}',
+      );
 
   Future<TreePagePtr> _locateRightmostLeaf(
     TableContext table,
@@ -954,31 +865,22 @@ final class TableTreePartitionManager {
     Uint8List? encryptionKey,
     int? encryptionKeyId,
     bool readFromFileOnly = false,
-  }) async {
-    if (meta.btreeRoot.isNull) return meta.btreeLastLeaf;
-    final height = meta.btreeHeight;
-    if (height <= 0) return meta.btreeRoot;
-    TreePagePtr cur = meta.btreeRoot;
-    for (int depth = height; depth > 0; depth--) {
-      try {
-        final node = await _readInternalPage(table, meta, cur,
-            encryptionKey: encryptionKey,
-            encryptionKeyId: encryptionKeyId,
-            readFromFileOnly: readFromFileOnly);
-        if (node.children.isEmpty) return meta.btreeLastLeaf;
-        cur = node.children.last;
-      } catch (e) {
-        Logger.warn(
-          'Failed to descend rightmost internal node for table ${table.tableName} at $cur: $e; falling back to last leaf pointer.',
-        );
-        return meta.btreeLastLeaf.isNull
-            ? meta.btreeFirstLeaf
-            : meta.btreeLastLeaf;
-      }
-    }
-
-    return cur;
-  }
+  }) =>
+      BTreePartitionOps.locateRightmostLeaf(
+        root: meta.btreeRoot,
+        firstLeaf: meta.btreeFirstLeaf,
+        lastLeaf: meta.btreeLastLeaf,
+        height: meta.btreeHeight,
+        readInternal: (cur) => _readInternalPage(
+          table,
+          meta,
+          cur,
+          encryptionKey: encryptionKey,
+          encryptionKeyId: encryptionKeyId,
+          readFromFileOnly: readFromFileOnly,
+        ),
+        logContext: 'table ${table.tableName}',
+      );
 
   Future<TreePagePtr> _locateRightmostLeafFast(
     TableContext table,
@@ -986,47 +888,31 @@ final class TableTreePartitionManager {
     Uint8List? encryptionKey,
     int? encryptionKeyId,
     bool readFromFileOnly = false,
-  }) async {
-    final root = meta.btreeRoot;
-    final lastLeaf = meta.btreeLastLeaf;
-    if (root.isNull) return lastLeaf;
-    if (meta.btreeHeight <= 0) return root;
-    if (lastLeaf.isNull) {
-      return _locateRightmostLeaf(
-        table,
-        meta,
-        encryptionKey: encryptionKey,
-        encryptionKeyId: encryptionKeyId,
-        readFromFileOnly: readFromFileOnly,
+  }) =>
+      BTreePartitionOps.locateRightmostLeafFast(
+        root: meta.btreeRoot,
+        firstLeaf: meta.btreeFirstLeaf,
+        lastLeaf: meta.btreeLastLeaf,
+        height: meta.btreeHeight,
+        totalCount: meta.totalRecordCount,
+        readLeaf: (cur) => _readLeafPage(
+          table,
+          meta,
+          cur,
+          encryptionKey: encryptionKey,
+          encryptionKeyId: encryptionKeyId,
+          readFromFileOnly: readFromFileOnly,
+        ),
+        readInternal: (cur) => _readInternalPage(
+          table,
+          meta,
+          cur,
+          encryptionKey: encryptionKey,
+          encryptionKeyId: encryptionKeyId,
+          readFromFileOnly: readFromFileOnly,
+        ),
+        logContext: 'table ${table.tableName}',
       );
-    }
-
-    try {
-      final leaf = await _readLeafPage(
-        table,
-        meta,
-        lastLeaf,
-        encryptionKey: encryptionKey,
-        encryptionKeyId: encryptionKeyId,
-        readFromFileOnly: readFromFileOnly,
-      );
-      final looksValid = leaf.next.isNull &&
-          (leaf.keys.isNotEmpty ||
-              !leaf.prev.isNull ||
-              meta.totalRecordCount <= 0);
-      if (looksValid) {
-        return lastLeaf;
-      }
-    } catch (_) {}
-
-    return _locateRightmostLeaf(
-      table,
-      meta,
-      encryptionKey: encryptionKey,
-      encryptionKeyId: encryptionKeyId,
-      readFromFileOnly: readFromFileOnly,
-    );
-  }
 
   /// Batch write changes for a table.
   Future<void> writeChanges({
@@ -1114,385 +1000,50 @@ final class TableTreePartitionManager {
       kind: CpuChunkKind.medium,
     );
 
-    // ---- Write staging (per-path, last-write-wins per offset) ----
-    final Map<String, Map<int, Uint8List>> staged = {};
-    // Track per-partition: path, recordsDelta, staged bytes size.
-    final Map<int, _PartitionStats> partitionStats = {};
-
-    // ---- Local page cache to avoid re-reading within this batch ----
-    // Moved from instance variables to local variables to prevent memory bloat
-    // in large-scale data scenarios. Cache is automatically cleared after method returns.
-    final Map<String, BTreeLeafPage> leafCache = {};
-    final Map<String, BTreeInternalPage> internalCache = {};
-
-    _PartitionStats getStats(int pNo) =>
-        partitionStats.putIfAbsent(pNo, () => _PartitionStats());
-
-    void stageWrite(String path, int offset, Uint8List bytes) {
-      staged.putIfAbsent(path, () => <int, Uint8List>{})[offset] = bytes;
-    }
-
-    Uint8List? peekStaged(String path, int offset) {
-      final m = staged[path];
-      if (m == null) return null;
-      return m[offset];
-    }
-
-    Future<void> ensurePartitionHeaderLoaded(int pNo) async {
-      final stats = getStats(pNo);
-      if (stats.headerLoaded) return;
-      stats.path ??= _partitionFilePath(table, meta, pNo);
-      final pageSize = _dataStore.configuredPageSize;
-      try {
-        final raw0 =
-            await _storage.readAsBytesAt(stats.path!, 0, length: pageSize);
-        if (raw0.isNotEmpty) {
-          final local =
-              _dataStore.treeMetaPageService.parsePartitionLocalFromPageBytes(
-            raw0,
-            partitionNo: pNo,
-            pageType: StorePageType.meta,
-            encryptionKey: encryptionKey,
-            encryptionKeyId: encryptionKeyId,
-          );
-          if (local != null) {
-            stats.oldTotalEntries = local.totalEntryCount;
-            stats.oldFileSizeInBytes = local.totalSizeBytes;
-            stats.oldFreeListHeadPageNo = local.freeListHeadPageNo;
-            stats.oldFreePageCount = local.freePageCount;
-            stats.oldFlushBatchKey = local.flushBatchKey;
-            stats.oldMaintBatchKey = local.maintenanceBatchKey;
-            stats.freeListHeadPageNo = local.freeListHeadPageNo;
-            stats.freePageCount = local.freePageCount;
-            if (batchContext != null && batchContext.batchId.isNotEmpty) {
-              stats.alreadyDurableForBatch = local.matchesBatchKey(
-                isMaintenance: batchContext.batchType == BatchType.maintenance,
-                batchId: batchContext.batchId,
-              );
-            }
-          } else {
-            stats.oldFileSizeInBytes = await _storage.getFileSize(stats.path!);
-          }
-        }
-      } catch (_) {
-        // Best-effort: do not fail writes on meta read; size will be corrected later.
-        try {
-          stats.oldFileSizeInBytes = await _storage.getFileSize(stats.path!);
-        } catch (_) {}
-      } finally {
-        stats.headerLoaded = true;
-      }
-    }
-
-    Future<void> pushFreePage(TreePagePtr ptr) async {
-      if (ptr.pageNo <= 0) return; // never free meta page
-      // Drop stale cached pages before freelist rewrite.
-      leafCache.remove(keyOfPtr(ptr));
-      internalCache.remove(keyOfPtr(ptr));
-      _evictCachedPage(tableUid, ptr);
-      await ensurePartitionHeaderLoaded(ptr.partitionNo);
-      final stats = getStats(ptr.partitionNo);
-      stats.path ??= _partitionFilePath(table, meta, ptr.partitionNo);
-      if (!stats.dirEnsured) {
-        await _storage.ensureDirectoryExists(p.dirname(stats.path!));
-        stats.dirEnsured = true;
-      }
-      final next = stats.freeListHeadPageNo;
-      final freeBytes = StorePageIO.buildPageBytes(
-        type: StorePageType.free,
-        encodedPayload: FreePage(nextFreePageNo: next).encodePayload(),
-        pageSize: _dataStore.configuredPageSize,
-      );
-      stageWrite(
-          stats.path!, ptr.pageNo * _dataStore.configuredPageSize, freeBytes);
-      stats.freeListHeadPageNo = ptr.pageNo;
-      stats.freePageCount = stats.freePageCount + 1;
-      stats.maxPageNoWritten = max(stats.maxPageNoWritten, ptr.pageNo);
-    }
-
-    Future<TreePagePtr?> popFreePage(int partitionNo) async {
-      await ensurePartitionHeaderLoaded(partitionNo);
-      final stats = getStats(partitionNo);
-      final head = stats.freeListHeadPageNo;
-      if (head < TableDataMeta.firstDataPageNo) return null;
-      stats.path ??= _partitionFilePath(table, meta, partitionNo);
-      final pageSize = _dataStore.configuredPageSize;
-      final off = head * pageSize;
-      final stagedBytes = peekStaged(stats.path!, off);
-      final raw = stagedBytes ??
-          await _storage.readAsBytesAt(stats.path!, off, length: pageSize);
-      if (raw.isEmpty) return null;
-      try {
-        final parsed = StorePageIO.parsePageBytes(raw);
-        if (parsed.type != StorePageType.free) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message: 'Freelist head page is not free: type=${parsed.type}',
-            ),
-          ]);
-        }
-        final fp = FreePage.tryDecodePayload(parsed.encodedPayload);
-        if (fp == null) {
-          throw DbException([
-            GeneralStatus(
-              type: ResultType.engError,
-              message: 'Failed to decode FreePage payload',
-            ),
-          ]);
-        }
-        // Cycle safety: if corrupted and points to itself, drop the freelist.
-        if (fp.nextFreePageNo == head) {
-          stats.freeListHeadPageNo = -1;
-          stats.freePageCount = 0;
-          return null;
-        }
-        stats.freeListHeadPageNo = fp.nextFreePageNo;
-        stats.freePageCount = max(0, stats.freePageCount - 1);
-        return TreePagePtr(partitionNo, head);
-      } catch (_) {
-        // Corruption tolerance:
-        // freelist is an optimization; if it is damaged, reset it and fall back to append allocation.
-        stats.freeListHeadPageNo = -1;
-        stats.freePageCount = 0;
-        return null;
-      }
-    }
-
-    // ---- Dirty pages (encode once per page at end) ----
-    final Map<TreePagePtr, BTreeLeafPage> dirtyLeaves =
-        <TreePagePtr, BTreeLeafPage>{};
-    final Map<TreePagePtr, BTreeInternalPage> dirtyInternals =
-        <TreePagePtr, BTreeInternalPage>{};
-
-    bool leafFits(BTreeLeafPage leaf) {
-      return StorePageSizer.fitsInPage(
-        pageSize: _dataStore.configuredPageSize,
-        plainPayloadLen: leaf.estimatePayloadSize(),
-        config: _config,
-        encryptionManager: _dataStore.encryptionManager,
+    final header = BTreeHeaderState(
+      root: meta.btreeRoot,
+      firstLeaf: meta.btreeFirstLeaf,
+      lastLeaf: meta.btreeLastLeaf,
+      height: meta.btreeHeight,
+      partitionCount: meta.btreePartitionCount,
+      nextPageNo: meta.btreeNextPageNo,
+    );
+    final session = BTreeWriteSession(
+      dataStore: _dataStore,
+      storage: _storage,
+      header: header,
+      resolvePath: (pNo) => _partitionFilePath(
+        table,
+        meta,
+        pNo,
+        partitionCountOverride: header.partitionCount,
+      ),
+      loadLeaf: (ptr, localCache) => _readLeafPage(
+        table,
+        meta,
+        ptr,
+        encryptionKey: encryptionKey,
         encryptionKeyId: encryptionKeyId,
-      );
-    }
-
-    bool internalFits(BTreeInternalPage page) {
-      return StorePageSizer.fitsInPage(
-        pageSize: _dataStore.configuredPageSize,
-        plainPayloadLen: page.estimatePayloadSize(),
-        config: _config,
-        encryptionManager: _dataStore.encryptionManager,
+        localCache: localCache,
+        partitionCountOverride: header.partitionCount,
+      ),
+      loadInternal: (ptr, localCache) => _readInternalPage(
+        table,
+        meta,
+        ptr,
+        encryptionKey: encryptionKey,
         encryptionKeyId: encryptionKeyId,
-      );
-    }
-
-    void markLeafDirty(TreePagePtr ptr, BTreeLeafPage leaf) {
-      leafCache[keyOfPtr(ptr)] = leaf;
-      dirtyLeaves[ptr] = leaf;
-      _publishLeafPage(tableUid, ptr, leaf);
-      final stats = getStats(ptr.partitionNo);
-      stats.maxPageNoWritten = max(stats.maxPageNoWritten, ptr.pageNo);
-    }
-
-    void markInternalDirty(TreePagePtr ptr, BTreeInternalPage page) {
-      internalCache[keyOfPtr(ptr)] = page;
-      dirtyInternals[ptr] = page;
-      _publishInternalPage(tableUid, ptr, page);
-      final stats = getStats(ptr.partitionNo);
-      stats.maxPageNoWritten = max(stats.maxPageNoWritten, ptr.pageNo);
-    }
-
-    Future<BTreeLeafPage> getLeaf(TreePagePtr ptr) async {
-      return await _readLeafPage(table, meta, ptr,
-          encryptionKey: encryptionKey,
-          encryptionKeyId: encryptionKeyId,
-          localCache: leafCache);
-    }
-
-    Future<BTreeInternalPage> getInternal(TreePagePtr ptr) async {
-      return await _readInternalPage(table, meta, ptr,
-          encryptionKey: encryptionKey,
-          encryptionKeyId: encryptionKeyId,
-          localCache: internalCache);
-    }
-
-    Future<TreePagePtr> allocatePage() async {
-      // Prefer page reuse in the active partition (O(1) freelist pop).
-      final activePartitionNo = meta.btreePartitionCount - 1;
-      final reused = await popFreePage(activePartitionNo);
-      if (reused != null) {
-        return reused;
-      }
-
-      final pageSize = _dataStore.configuredPageSize;
-      final nextPg = meta.btreeNextPageNo;
-      if (StorePageAllocator.estimateFileSizeBytes(pageSize, nextPg) >
-          _config.maxPartitionFileSize) {
-        meta = _rotatePartition(meta);
-      }
-      final partitionCount = meta.btreePartitionCount;
-      final ptr = TreePagePtr(partitionCount - 1, meta.btreeNextPageNo);
-      meta = _consumeNextPageNo(meta);
-      return ptr;
-    }
-
-    Future<TreePagePtr> ensureRootLeaf() async {
-      if (!meta.btreeRoot.isNull) return meta.btreeRoot;
-      final ptr = await allocatePage();
-      final leaf = BTreeLeafPage.empty(); // highKey empty => +INF (rightmost)
-      meta = meta.copyWith(
-          btreeFirstLeaf: ptr,
-          btreeLastLeaf: ptr,
-          btreeRoot: ptr,
-          btreeHeight: 0);
-      markLeafDirty(ptr, leaf);
-      return ptr;
-    }
-
-    Future<TreePagePtr> descendToLeaf(
-        Uint8List key, List<_Frame> frames) async {
-      await ensureRootLeaf();
-      final height = meta.btreeHeight;
-      if (height <= 0) return meta.btreeRoot;
-      TreePagePtr cur = meta.btreeRoot;
-      for (int depth = height; depth > 0; depth--) {
-        final node = await getInternal(cur);
-        if (node.children.isEmpty) {
-          // Corrupted or missing internal node; fall back to leaf chain anchor.
-          return meta.btreeFirstLeaf;
-        }
-        final idx = node.childIndexForKey(key);
-        if (idx < 0 || idx >= node.children.length) {
-          return meta.btreeFirstLeaf;
-        }
-        frames.add(_Frame(ptr: cur, node: node, childIndex: idx));
-        cur = node.children[idx];
-      }
-      return cur;
-    }
-
-    Future<void> insertSplitIntoParents(
-      List<_Frame> frames, {
-      required Uint8List leftHighKey,
-      required TreePagePtr leftPtr,
-      required Uint8List rightHighKey,
-      required TreePagePtr rightPtr,
-    }) async {
-      if (frames.isEmpty) {
-        // New root.
-        final root = BTreeInternalPage(
-          maxKeys: <Uint8List>[leftHighKey, rightHighKey],
-          children: <TreePagePtr>[leftPtr, rightPtr],
-        );
-        final rootPtr = await allocatePage();
-        meta = meta.copyWith(
-            btreeRoot: rootPtr, btreeHeight: meta.btreeHeight + 1);
-        markInternalDirty(rootPtr, root);
-        return;
-      }
-
-      final frame = frames.removeLast();
-      final node = frame.node;
-      final i = frame.childIndex;
-      node.setEntry(i, leftHighKey, leftPtr);
-      node.insertEntry(i + 1, rightHighKey, rightPtr);
-
-      // Split internal if it overflows the page.
-      if (internalFits(node)) {
-        markInternalDirty(frame.ptr, node);
-        return;
-      }
-
-      final split = node.split();
-      final rightNode = split.right;
-      final rightNodePtr = await allocatePage();
-      markInternalDirty(frame.ptr, node);
-      markInternalDirty(rightNodePtr, rightNode);
-
-      await insertSplitIntoParents(
-        frames,
-        leftHighKey: node.maxKey(),
-        leftPtr: frame.ptr,
-        rightHighKey: rightNode.maxKey(),
-        rightPtr: rightNodePtr,
-      );
-    }
-
-    bool isLeafUnderfull(BTreeLeafPage leaf) {
-      if (leaf.keys.isEmpty) return false;
-      // Approximate fill based on plaintext payload; good enough for heuristic.
-      final int used = leaf.estimatePayloadSize();
-      final int threshold = (_dataStore.configuredPageSize * 0.25).floor();
-      return used > 0 && used < threshold;
-    }
-
-    Future<void> tryMergeLeafWithRightSibling(
-      TreePagePtr leafPtr,
-      BTreeLeafPage leaf,
-      List<_Frame> frames,
-    ) async {
-      if (meta.btreeHeight <= 0) return;
-      if (frames.isEmpty) return;
-      if (!isLeafUnderfull(leaf)) return;
-
-      final parentFrame = frames.last;
-      final parent = parentFrame.node;
-      final int i = parentFrame.childIndex;
-      if (i < 0 || i + 1 >= parent.children.length) return;
-
-      final rightPtr = parent.children[i + 1];
-      if (rightPtr.isNull) return;
-      final right = await getLeaf(rightPtr);
-      if (right.keys.isEmpty) return;
-
-      final merged = BTreeLeafPage(
-        prev: leaf.prev,
-        next: right.next,
-        highKey: right.highKey,
-        keys: <Uint8List>[...leaf.keys, ...right.keys],
-        values: <Uint8List>[...leaf.values, ...right.values],
-      );
-      if (!leafFits(merged)) return;
-
-      // Apply merge into left (current) leaf.
-      leaf.keys.addAll(right.keys);
-      leaf.values.addAll(right.values);
-      leaf.highKey = right.highKey;
-      final oldRightNext = right.next;
-      leaf.next = oldRightNext;
-
-      // Fix leaf chain.
-      if (!oldRightNext.isNull) {
-        final nextLeaf = await getLeaf(oldRightNext);
-        nextLeaf.prev = leafPtr;
-        markLeafDirty(oldRightNext, nextLeaf);
-      } else {
-        meta = meta.copyWith(btreeLastLeaf: leafPtr);
-      }
-
-      // Remove right child entry from parent and update fence for left.
-      parent.setEntry(i, leaf.highKey, leafPtr);
-      parent.maxKeys.removeAt(i + 1);
-      parent.children.removeAt(i + 1);
-
-      // If parent is root with a single remaining child, shrink height.
-      if (parentFrame.ptr == meta.btreeRoot &&
-          meta.btreeHeight == 1 &&
-          parent.children.length == 1) {
-        final newRoot = parent.children.first;
-        meta = meta.copyWith(btreeRoot: newRoot, btreeHeight: 0);
-        // Free the old root internal page.
-        dirtyInternals.remove(parentFrame.ptr);
-        await pushFreePage(parentFrame.ptr);
-      } else {
-        markInternalDirty(parentFrame.ptr, parent);
-      }
-
-      // Free the right leaf page.
-      dirtyLeaves.remove(rightPtr);
-      await pushFreePage(rightPtr);
-
-      markLeafDirty(leafPtr, leaf);
-    }
+        localCache: localCache,
+        partitionCountOverride: header.partitionCount,
+      ),
+      publishLeaf: (ptr, leaf) => _publishLeafPage(tableUid, ptr, leaf),
+      publishInternal: (ptr, page) => _publishInternalPage(tableUid, ptr, page),
+      evictCachedPage: (ptr) => _evictCachedPage(tableUid, ptr),
+      overflowLabel: 'Table $tableName',
+      batchContext: batchContext,
+      encryptionKey: encryptionKey,
+      encryptionKeyId: encryptionKeyId,
+    );
 
     // ---- Apply ops ----
     TreePagePtr? lastDeleteLeafPtr;
@@ -1500,21 +1051,6 @@ final class TableTreePartitionManager {
     // Bulk cursor: for sorted keys, avoid descending the tree for every record.
     TreePagePtr? curLeafPtr;
     BTreeLeafPage? curLeaf;
-
-    Future<TreePagePtr> descendToLeafPtrOnly(Uint8List key) async {
-      await ensureRootLeaf();
-      final height = meta.btreeHeight;
-      if (height <= 0) return meta.btreeRoot;
-      TreePagePtr cur = meta.btreeRoot;
-      for (int depth = height; depth > 0; depth--) {
-        final node = await getInternal(cur);
-        if (node.children.isEmpty) return meta.btreeFirstLeaf;
-        final idx = node.childIndexForKey(key);
-        if (idx < 0 || idx >= node.children.length) return meta.btreeFirstLeaf;
-        cur = node.children[idx];
-      }
-      return cur;
-    }
 
     /// Overflow files written by toast pack — must fsync before leaf publish.
     final dirtyOverflowPaths = <String>{};
@@ -1660,8 +1196,8 @@ final class TableTreePartitionManager {
         leafPtr = lp;
         leaf = lf;
       } else {
-        leafPtr = await descendToLeafPtrOnly(keyBytes);
-        leaf = await getLeaf(leafPtr);
+        leafPtr = await session.descendToLeafPtrOnly(keyBytes);
+        leaf = await session.getLeaf(leafPtr);
         curLeafPtr = leafPtr;
         curLeaf = leaf;
       }
@@ -1674,16 +1210,14 @@ final class TableTreePartitionManager {
         pendingOverflowReclaims.add(oldStoredBytes);
 
         leaf.delete(keyBytes);
-        getStats(leafPtr.partitionNo).recordsDelta -= 1;
-        // Delete cannot cause overflow; stage lazily.
-        markLeafDirty(leafPtr, leaf);
-        // Opportunistic compaction: only compute parent frames if underfull.
-        if (meta.btreeHeight > 0 &&
-            isLeafUnderfull(leaf) &&
+        session.getStats(leafPtr.partitionNo).entriesDelta -= 1;
+        session.markLeafDirty(leafPtr, leaf);
+        if (header.height > 0 &&
+            session.isLeafUnderfull(leaf) &&
             leaf.keys.isNotEmpty) {
-          final frames = <_Frame>[];
-          await descendToLeaf(leaf.keys.first, frames);
-          await tryMergeLeafWithRightSibling(leafPtr, leaf, frames);
+          final frames = <BTreeParentFrame>[];
+          await session.descendToLeaf(leaf.keys.first, frames);
+          await session.tryMergeLeafWithRightSibling(leafPtr, leaf, frames);
         }
         lastDeleteLeafPtr = leafPtr;
         continue;
@@ -1699,50 +1233,44 @@ final class TableTreePartitionManager {
         }
 
         leaf.upsert(keyBytes, stored);
-        // Only count as +1 if it's a new insert (idempotent for recovery).
         if (op.isInsert && !existed) {
-          getStats(leafPtr.partitionNo).recordsDelta += 1;
+          session.getStats(leafPtr.partitionNo).entriesDelta += 1;
         }
       }
 
-      // If leaf overflows, split and insert into parents.
-      if (leafFits(leaf)) {
-        markLeafDirty(leafPtr, leaf);
+      if (session.leafFits(leaf)) {
+        session.markLeafDirty(leafPtr, leaf);
         continue;
       }
 
-      // Structural update: compute parent frames only when needed (split).
-      final frames = <_Frame>[];
-      final locatedPtr = await descendToLeaf(keyBytes, frames);
+      final frames = <BTreeParentFrame>[];
+      final locatedPtr = await session.descendToLeaf(keyBytes, frames);
       if (locatedPtr != leafPtr) {
         leafPtr = locatedPtr;
-        leaf = await getLeaf(leafPtr);
+        leaf = await session.getLeaf(leafPtr);
         curLeafPtr = leafPtr;
         curLeaf = leaf;
       }
 
-      final split = leaf.split();
-      final rightPtr = await allocatePage();
-      final right = split.right;
+      final right = leaf.split().right;
+      final rightPtr = await session.allocatePage();
 
-      // Wire leaf chain.
       right.prev = leafPtr;
       right.next = leaf.next;
       final oldNext = leaf.next;
       leaf.next = rightPtr;
       if (!oldNext.isNull) {
-        final nextLeaf = await getLeaf(oldNext);
+        final nextLeaf = await session.getLeaf(oldNext);
         nextLeaf.prev = rightPtr;
-        markLeafDirty(oldNext, nextLeaf);
+        session.markLeafDirty(oldNext, nextLeaf);
       } else {
-        meta = meta.copyWith(btreeLastLeaf: rightPtr);
+        header.lastLeaf = rightPtr;
       }
 
-      markLeafDirty(leafPtr, leaf);
-      markLeafDirty(rightPtr, right);
+      session.markLeafDirty(leafPtr, leaf);
+      session.markLeafDirty(rightPtr, right);
 
-      // Insert new fence into parents using high keys.
-      await insertSplitIntoParents(
+      await session.insertSplitIntoParents(
         frames,
         leftHighKey: leaf.highKey,
         leftPtr: leafPtr,
@@ -1750,7 +1278,6 @@ final class TableTreePartitionManager {
         rightPtr: rightPtr,
       );
 
-      // Update cursor after split for subsequent sorted keys.
       if (MemComparableKey.compare(leaf.highKey, keyBytes) < 0) {
         curLeafPtr = rightPtr;
         curLeaf = right;
@@ -1760,8 +1287,6 @@ final class TableTreePartitionManager {
       }
     }
 
-    // Lightweight trigger: enqueue background compaction when deletes happen.
-    // This is O(1) and deduplicated by CompactionManager.
     if (lastDeleteLeafPtr != null && !lastDeleteLeafPtr.isNull) {
       try {
         _dataStore.compactionManager
@@ -1769,8 +1294,6 @@ final class TableTreePartitionManager {
       } catch (_) {}
     }
 
-    // New toast pages must be durable before leaf ValueRefs are published.
-    // Reclaim of replaced/deleted overflow is deferred until after leaf flush.
     if (dirtyOverflowPaths.isNotEmpty) {
       for (final path in dirtyOverflowPaths) {
         await _storage.flushFile(path);
@@ -1780,367 +1303,19 @@ final class TableTreePartitionManager {
     final accumulatedRedoBytes = <Uint8List>[];
     final recordPageRedo = batchContext != null && batchContext.recordsPageRedo;
 
-    // ---- Encode dirty pages into staged writes (once per page) ----
-    if (dirtyLeaves.isNotEmpty || dirtyInternals.isNotEmpty) {
-      final stageYc = YieldController(
-        'TableTreePartitionManager.writeChanges.stagePages',
-        checkInterval: 5,
-      );
+    final encodeRes = await session.encodeDirtyPagesAndStage(
+      recordPageRedo: recordPageRedo,
+      redoTreeKind: PageRedoTreeKind.table,
+      tableUid: tableUid,
+      accumulatedRedoBytes: accumulatedRedoBytes,
+      ycLabel: 'TableTreePartitionManager.writeChanges.stagePages',
+    );
+    final touchedLeafPartitions = encodeRes.touchedLeafPartitions;
 
-      final int? encTypeIndex = _config.encryptionConfig?.encryptionType.index;
-      final EncoderConfig encoderConfig =
-          _dataStore.encryptionManager.getCurrentEncodingState();
+    final deltasSum = await session.stageNonZeroPartitionMetas(yc);
+    int recordsDeltaSum = deltasSum.entriesDeltaSum;
+    int sizeDeltaSum = deltasSum.sizeDeltaSum;
 
-      EncryptionType? encType;
-      if (encTypeIndex != null) {
-        encType = EncryptionTypeExtension.fromInt(encTypeIndex);
-      }
-
-      bool shouldUseIsolateForPageEncode(int batchCount) {
-        if (batchCount <= 0) return false;
-        // AEAD is CPU heavy; worth isolate even for smaller batches.
-        if (encType == EncryptionType.aes256Gcm ||
-            encType == EncryptionType.chacha20Poly1305) {
-          return batchCount >= 4;
-        }
-        // XOR / none: only worth isolate for larger batches.
-        if (encType == EncryptionType.xorObfuscation ||
-            encType == EncryptionType.none) {
-          return batchCount >= 48;
-        }
-        // No encryption config (encTypeIndex == null): very large batches only.
-        return batchCount >= 96;
-      }
-
-      final int totalPagesToEncode = dirtyLeaves.length + dirtyInternals.length;
-      final bool useIsolateForPageEncode =
-          shouldUseIsolateForPageEncode(totalPagesToEncode);
-
-      bool payloadFitsInPage(int plainPayloadLen) => StorePageSizer.fitsInPage(
-            pageSize: _dataStore.configuredPageSize,
-            plainPayloadLen: plainPayloadLen,
-            config: _config,
-            encryptionManager: _dataStore.encryptionManager,
-            encryptionKeyId: encryptionKeyId,
-          );
-
-      const int chunkSize = 32;
-      final pending = <BTreePageEncodeItem>[];
-      final pendingPtrs = <TreePagePtr>[];
-
-      Future<void> flushEncodeChunk() async {
-        if (pending.isEmpty) return;
-
-        final pageSize = _dataStore.configuredPageSize;
-        final res = await BTreePageEncodeBatchRunner.encode(
-          enableIsolate: useIsolateForPageEncode,
-          pageSize: pageSize,
-          encryptionTypeIndex: encTypeIndex,
-          encoderConfig: encoderConfig,
-          customKey: encryptionKey,
-          customKeyId: encryptionKeyId,
-          pages: List<BTreePageEncodeItem>.from(pending, growable: false),
-          pageRedoTreeKindIndex:
-              recordPageRedo ? PageRedoTreeKind.table.index : null,
-          pageRedoTableUid: recordPageRedo ? tableUid : null,
-        );
-
-        final bytesList = res.pageBytes;
-
-        if (res.pageRedoBytes != null && recordPageRedo) {
-          accumulatedRedoBytes.add(res.pageRedoBytes!);
-        }
-
-        for (int i = 0; i < bytesList.length; i++) {
-          final y9 = stageYc.maybeYield();
-          if (y9 != null) await y9;
-          final ptr = pendingPtrs[i];
-          final stats = getStats(ptr.partitionNo);
-          stats.path ??= _partitionFilePath(table, meta, ptr.partitionNo);
-          if (!stats.dirEnsured) {
-            await _storage.ensureDirectoryExists(p.dirname(stats.path!));
-            stats.dirEnsured = true;
-          }
-          stageWrite(stats.path!, ptr.pageNo * _dataStore.configuredPageSize,
-              bytesList[i]);
-        }
-
-        pending.clear();
-        pendingPtrs.clear();
-      }
-
-      // Encode in chunks to bound peak memory. Use exact payload-size
-      // estimates first; split paths still validate actual payload bytes.
-      for (final entry in dirtyLeaves.entries) {
-        final y10 = stageYc.maybeYield();
-        if (y10 != null) await y10;
-        final ptr = entry.key;
-        final leaf = entry.value;
-        final payloadLength = leaf.estimatePayloadSize();
-        if (!payloadFitsInPage(payloadLength)) {
-          final frames = <_Frame>[];
-          await descendToLeaf(
-              leaf.keys.isEmpty ? leaf.highKey : leaf.keys.first, frames);
-          final split = leaf.split();
-          final rightPtr = await allocatePage();
-          final right = split.right;
-          right.prev = ptr;
-          right.next = leaf.next;
-          final oldNext = leaf.next;
-          leaf.next = rightPtr;
-          if (!oldNext.isNull) {
-            final nextLeaf = await getLeaf(oldNext);
-            nextLeaf.prev = rightPtr;
-            markLeafDirty(oldNext, nextLeaf);
-          } else {
-            meta = meta.copyWith(btreeLastLeaf: rightPtr);
-          }
-          await insertSplitIntoParents(
-            frames,
-            leftHighKey: leaf.highKey,
-            leftPtr: ptr,
-            rightHighKey: right.highKey,
-            rightPtr: rightPtr,
-          );
-          leafCache[keyOfPtr(rightPtr)] = right;
-          final leftPayload = leaf.encodePayload();
-          final rightPayload = right.encodePayload();
-          if (!payloadFitsInPage(leftPayload.length) ||
-              !payloadFitsInPage(rightPayload.length)) {
-            throw DbException([
-              GeneralStatus(
-                type: ResultType.engError,
-                message:
-                    'Table $tableName: page overflow after split (single entry may exceed page capacity). leftPayload=${leftPayload.length} rightPayload=${rightPayload.length} pageSize=${_dataStore.configuredPageSize}',
-              ),
-            ]);
-          }
-          pendingPtrs.add(ptr);
-          pending.add(BTreePageEncodeItem(
-            typeIndex: StorePageType.leaf.index,
-            partitionNo: ptr.partitionNo,
-            pageNo: ptr.pageNo,
-            payload: leftPayload,
-          ));
-          pendingPtrs.add(rightPtr);
-          pending.add(BTreePageEncodeItem(
-            typeIndex: StorePageType.leaf.index,
-            partitionNo: rightPtr.partitionNo,
-            pageNo: rightPtr.pageNo,
-            payload: rightPayload,
-          ));
-        } else {
-          pendingPtrs.add(ptr);
-          pending.add(BTreePageEncodeItem.leaf(
-            partitionNo: ptr.partitionNo,
-            pageNo: ptr.pageNo,
-            page: leaf,
-          ));
-        }
-        if (pending.length >= chunkSize) {
-          await flushEncodeChunk();
-        }
-      }
-
-      for (final entry in dirtyInternals.entries) {
-        final y11 = stageYc.maybeYield();
-        if (y11 != null) await y11;
-        final ptr = entry.key;
-        final node = entry.value;
-        final payloadLength = node.estimatePayloadSize();
-        if (!payloadFitsInPage(payloadLength)) {
-          final frames = <_Frame>[];
-          await descendToLeaf(
-              node.maxKeys.isEmpty ? Uint8List(0) : node.maxKeys.first, frames);
-          int selfFrameIndex = -1;
-          for (int i = 0; i < frames.length; i++) {
-            if (frames[i].ptr.partitionNo == ptr.partitionNo &&
-                frames[i].ptr.pageNo == ptr.pageNo) {
-              selfFrameIndex = i;
-              break;
-            }
-          }
-          if (selfFrameIndex < 0) {
-            throw DbException([
-              GeneralStatus(
-                type: ResultType.engError,
-                message:
-                    'Table $tableName: internal ptr not found in descent frames',
-              ),
-            ]);
-          }
-          if (selfFrameIndex > 0) {
-            frames.removeRange(selfFrameIndex, frames.length);
-          } else {
-            frames.clear();
-          }
-          final split = node.split();
-          final rightNode = split.right;
-          final rightNodePtr = await allocatePage();
-          await insertSplitIntoParents(
-            frames,
-            leftHighKey: node.maxKey(),
-            leftPtr: ptr,
-            rightHighKey: rightNode.maxKey(),
-            rightPtr: rightNodePtr,
-          );
-          internalCache[keyOfPtr(rightNodePtr)] = rightNode;
-          final leftPayload = node.encodePayload();
-          final rightPayload = rightNode.encodePayload();
-          if (!payloadFitsInPage(leftPayload.length) ||
-              !payloadFitsInPage(rightPayload.length)) {
-            throw DbException([
-              GeneralStatus(
-                type: ResultType.engError,
-                message:
-                    'Table $tableName: internal page overflow after split. pageSize=${_dataStore.configuredPageSize}',
-              ),
-            ]);
-          }
-          pendingPtrs.add(ptr);
-          pending.add(BTreePageEncodeItem(
-            typeIndex: StorePageType.internal.index,
-            partitionNo: ptr.partitionNo,
-            pageNo: ptr.pageNo,
-            payload: leftPayload,
-          ));
-          pendingPtrs.add(rightNodePtr);
-          pending.add(BTreePageEncodeItem(
-            typeIndex: StorePageType.internal.index,
-            partitionNo: rightNodePtr.partitionNo,
-            pageNo: rightNodePtr.pageNo,
-            payload: rightPayload,
-          ));
-        } else {
-          pendingPtrs.add(ptr);
-          pending.add(BTreePageEncodeItem.internal(
-            partitionNo: ptr.partitionNo,
-            pageNo: ptr.pageNo,
-            page: node,
-          ));
-        }
-        if (pending.length >= chunkSize) {
-          await flushEncodeChunk();
-        }
-      }
-
-      await flushEncodeChunk();
-    }
-
-    // ---- Stage per-partition meta page (pageNo=0) and compute table total deltas ----
-    int recordsDeltaSum = 0;
-    int sizeDeltaSum = 0;
-    final int pageSize = _dataStore.configuredPageSize;
-
-    for (final entry in partitionStats.entries) {
-      final y12 = yc.maybeYield();
-      if (y12 != null) await y12;
-      final pNo = entry.key;
-      final stats = entry.value;
-
-      stats.path ??= _partitionFilePath(table, meta, pNo);
-      if (!stats.dirEnsured) {
-        await _storage.ensureDirectoryExists(p.dirname(stats.path!));
-        stats.dirEnsured = true;
-      }
-      // Load existing page-0 partition-local stats if present.
-      if (!stats.headerLoaded) {
-        try {
-          final raw0 =
-              await _storage.readAsBytesAt(stats.path!, 0, length: pageSize);
-          if (raw0.isNotEmpty) {
-            final local =
-                _dataStore.treeMetaPageService.parsePartitionLocalFromPageBytes(
-              raw0,
-              partitionNo: pNo,
-              pageType: StorePageType.meta,
-              encryptionKey: encryptionKey,
-              encryptionKeyId: encryptionKeyId,
-            );
-            if (local != null) {
-              stats.oldTotalEntries = local.totalEntryCount;
-              stats.oldFileSizeInBytes = local.totalSizeBytes;
-              stats.oldFreeListHeadPageNo = local.freeListHeadPageNo;
-              stats.oldFreePageCount = local.freePageCount;
-              stats.oldFlushBatchKey = local.flushBatchKey;
-              stats.oldMaintBatchKey = local.maintenanceBatchKey;
-              stats.freeListHeadPageNo = local.freeListHeadPageNo;
-              stats.freePageCount = local.freePageCount;
-              if (batchContext != null && batchContext.batchId.isNotEmpty) {
-                stats.alreadyDurableForBatch = local.matchesBatchKey(
-                  isMaintenance:
-                      batchContext.batchType == BatchType.maintenance,
-                  batchId: batchContext.batchId,
-                );
-              }
-            } else {
-              // Legacy file without meta page. Fall back to file size only.
-              stats.oldFileSizeInBytes =
-                  await _storage.getFileSize(stats.path!);
-            }
-          }
-        } catch (_) {
-          // Read failed (e.g. file lock or I/O error).
-          // Fallback to file size to prevent double-counting delta.
-          try {
-            stats.oldFileSizeInBytes = await _storage.getFileSize(stats.path!);
-          } catch (_) {}
-        } finally {
-          stats.headerLoaded = true;
-        }
-      }
-
-      final int oldEntries = stats.oldTotalEntries;
-      final int oldSize = stats.oldFileSizeInBytes;
-
-      final int newEntries = max(0, oldEntries + stats.recordsDelta);
-      final int computedSize;
-      if (pNo == meta.btreePartitionCount - 1) {
-        computedSize = meta.btreeNextPageNo * pageSize;
-      } else {
-        computedSize = (stats.maxPageNoWritten + 1) * pageSize;
-      }
-      final int newSize = max(oldSize, computedSize);
-
-      if (pNo != 0) {
-        if (!stats.alreadyDurableForBatch) {
-          final metaBytes =
-              _dataStore.treeMetaPageService.buildPartitionPage0Bytes(
-            pageSize: pageSize,
-            partitionNo: pNo,
-            pageType: StorePageType.meta,
-            partitionLocal: PartitionLocalStats(
-              partitionNo: pNo,
-              totalEntryCount: newEntries,
-              totalSizeBytes: newSize,
-              freeListHeadPageNo: stats.freeListHeadPageNo,
-              freePageCount: stats.freePageCount,
-            ).withBatchMarkers(
-              isMaintenance: batchContext?.batchType == BatchType.maintenance,
-              batchId: batchContext?.batchId,
-              preservedFlushKey: stats.oldFlushBatchKey,
-              preservedMaintKey: stats.oldMaintBatchKey,
-            ),
-            encryptionKey: encryptionKey,
-            encryptionKeyId: encryptionKeyId,
-          );
-          stageWrite(stats.path!, 0, metaBytes);
-        }
-      }
-
-      // IMPORTANT: global totals delta must not depend on reading old partition meta page
-      // (may be corrupted during crash tests). Use batch-local delta (idempotent).
-      final int partitionRecordsDelta = stats.recordsDelta;
-      final int partitionSizeDelta = newSize - oldSize;
-      recordsDeltaSum += partitionRecordsDelta;
-      sizeDeltaSum += partitionSizeDelta;
-    }
-
-    // Recovery reflush ([BatchContext.skipPageRedoRecord]): page redo may already
-    // have applied leaf after-images, so the tree-walk treats inserts as
-    // `existed` and [recordsDelta] stays 0. Memory/disk meta was rolled to
-    // batch-base by repair — using tree delta would persist base+0 and lose
-    // the batch on the next cold start (count cache still looks fine until then).
     if (batchContext?.skipPageRedoRecord == true) {
       var plannedRecords = 0;
       for (final op in ops.values) {
@@ -2151,11 +1326,9 @@ final class TableTreePartitionManager {
         }
       }
       recordsDeltaSum = plannedRecords;
-      if (sizeDeltaSum == 0 && partitionStats.isNotEmpty) {
-        // Durable partitions already carry post-redo file sizes in headers;
-        // do not shrink global totalSizeBytes back to batch-base.
+      if (sizeDeltaSum == 0 && session.partitionStats.isNotEmpty) {
         var partsSize = 0;
-        for (final s in partitionStats.values) {
+        for (final s in session.partitionStats.values) {
           partsSize += s.oldFileSizeInBytes;
         }
         if (partsSize > meta.totalSizeBytes) {
@@ -2166,20 +1339,23 @@ final class TableTreePartitionManager {
 
     final now = DateTime.now();
     final updatedMeta = meta.copyWith(
+      btreeRoot: header.root,
+      btreeFirstLeaf: header.firstLeaf,
+      btreeLastLeaf: header.lastLeaf,
+      btreeHeight: header.height,
+      btreePartitionCount: header.partitionCount,
+      btreeNextPageNo: header.nextPageNo,
       totalRecordCount: max(0, meta.totalRecordCount + recordsDeltaSum),
       totalSizeBytes: max(0, meta.totalSizeBytes + sizeDeltaSum),
       overflowTotalSizeBytes:
           max(0, meta.overflowTotalSizeBytes + overflowSizeDeltaSum),
       timestamps: Timestamps(created: meta.timestamps.created, modified: now),
     );
-    // Table occupancy = B+Tree partition growth + overflow file growth.
-    // Large records (e.g. VectorData) live mostly in overflow; leaf only keeps a ref.
     _dataStore.tableDataManager.applyTableOccupancyDelta(
       table,
       sizeDelta: sizeDeltaSum + overflowSizeDeltaSum,
       recordDelta: recordsDeltaSum,
     );
-    // Capacity maxBytes uses count×logicalAvg (encode lengths), not file HWM.
     if (capacityLogicalRecordCount > 0 && capacityLogicalBytesSum > 0) {
       _dataStore.tableDataManager.recordCapacityLogicalSizeSample(
         table,
@@ -2188,181 +1364,36 @@ final class TableTreePartitionManager {
       );
     }
 
-    // Partition 0 page 0 carries tree-global metadata + local partition stats.
-    // Local size must use the same rule as the loop above: btreeNextPageNo only
-    // applies when partition 0 is the active (last) partition.
-    {
-      final p0Stats = getStats(0);
-      p0Stats.path ??= _partitionFilePath(table, updatedMeta, 0);
-      if (!p0Stats.dirEnsured) {
-        await _storage.ensureDirectoryExists(p.dirname(p0Stats.path!));
-        p0Stats.dirEnsured = true;
-      }
-      if (!p0Stats.headerLoaded) {
-        await ensurePartitionHeaderLoaded(0);
-      }
-      final int p0NewEntries =
-          max(0, p0Stats.oldTotalEntries + p0Stats.recordsDelta);
-      final int p0ComputedSize;
-      if (updatedMeta.btreePartitionCount <= 1) {
-        p0ComputedSize = updatedMeta.btreeNextPageNo * pageSize;
-      } else {
-        // Sealed partition: size from pages written this batch, else keep old.
-        p0ComputedSize = p0Stats.maxPageNoWritten > 0
-            ? (p0Stats.maxPageNoWritten + 1) * pageSize
-            : p0Stats.oldFileSizeInBytes;
-      }
-      final int p0NewSize = max(p0Stats.oldFileSizeInBytes, p0ComputedSize);
-      final globalBlob = TreeGlobalMetaBlobCodec.encode(
+    await session.stagePartition0Meta(
+      globalBlob: TreeGlobalMetaBlobCodec.encode(
         TreeGlobalMetaKind.table,
         TableDataMetaCodec.encode(updatedMeta),
-      );
-      // Recovery may have rolled global totals back to batch-start base while
-      // some partition files already carry this batch's marker. If any sibling
-      // was previously marked durable, always rewrite p0 so recomputed totals
-      // land; never treat partition-0 alone as "whole tree done".
-      if (partitionStats.values.any((s) => s.alreadyDurableForBatch)) {
-        p0Stats.alreadyDurableForBatch = false;
-      }
-      if (!p0Stats.alreadyDurableForBatch) {
-        final p0Bytes = _dataStore.treeMetaPageService.buildPartitionPage0Bytes(
-          pageSize: pageSize,
-          partitionNo: 0,
-          pageType: StorePageType.meta,
-          partitionLocal: PartitionLocalStats(
-            partitionNo: 0,
-            totalEntryCount: p0NewEntries,
-            totalSizeBytes: p0NewSize,
-            freeListHeadPageNo: p0Stats.freeListHeadPageNo,
-            freePageCount: p0Stats.freePageCount,
-          ).withBatchMarkers(
-            isMaintenance: batchContext?.batchType == BatchType.maintenance,
-            batchId: batchContext?.batchId,
-            preservedFlushKey: p0Stats.oldFlushBatchKey,
-            preservedMaintKey: p0Stats.oldMaintBatchKey,
-          ),
-          treeGlobalMeta: globalBlob,
-          encryptionKey: encryptionKey,
-          encryptionKeyId: encryptionKeyId,
-        );
-        if (recordPageRedo) {
-          final rec = PageRedoLogCodec.encodePageRecord(
-            treeKind: PageRedoTreeKind.table,
-            tableUid: table.tableUid,
-            partitionNo: 0,
-            pageNo: 0,
-            payload: p0Bytes,
-          );
-          accumulatedRedoBytes.add(rec);
-        }
-        stageWrite(p0Stats.path!, 0, p0Bytes);
-      }
-    }
+      ),
+      recordPageRedo: recordPageRedo,
+      redoTreeKind: PageRedoTreeKind.table,
+      tableUid: tableUid,
+      accumulatedRedoBytes: accumulatedRedoBytes,
+    );
 
-    // Seal and persist all dirty pages + Page 0 atomically in Page Redo Log.
-    if (accumulatedRedoBytes.isNotEmpty &&
-        batchContext != null &&
-        batchContext.recordsPageRedo) {
-      final redoPath = _dataStore.pathManager.getPageRedoLogPath(
-        batchContext.batchId,
-        spaceName: _dataStore.currentSpaceName,
-      );
-      await _storage.ensureDirectoryExists(p.dirname(redoPath));
-      final int totalLen =
-          accumulatedRedoBytes.fold<int>(0, (sum, b) => sum + b.length);
-      final Uint8List merged;
-      if (accumulatedRedoBytes.length == 1) {
-        merged = accumulatedRedoBytes.first;
-      } else {
-        merged = Uint8List(totalLen);
-        int offset = 0;
-        for (final b in accumulatedRedoBytes) {
-          merged.setRange(offset, offset + b.length, b);
-          offset += b.length;
-        }
-      }
-      await _storage.appendBytes(
-        redoPath,
-        PageRedoLogCodec.wrapChunk(merged),
-        flush: true,
-      );
-    }
+    await BTreePartitionOps.appendPageRedoChunks(
+      dataStore: _dataStore,
+      storage: _storage,
+      batchContext: batchContext,
+      chunks: accumulatedRedoBytes,
+    );
 
-    if (staged.isNotEmpty) {
-      final flushYc = YieldController(
-        'TableTreePartitionManager.writeChanges.flushFiles',
-        checkInterval: 20,
-      );
+    await BTreePartitionOps.flushStagedFiles(
+      dataStore: _dataStore,
+      storage: _storage,
+      staged: session.staged,
+      partitionStats: session.partitionStats,
+      batchContext: batchContext,
+      concurrency: concurrency,
+      label: 'TableTreePartitionManager.writeChanges($tableName)',
+    );
 
-      final scheduler = _dataStore.workloadScheduler;
-      final workloadType = (batchContext?.batchType == BatchType.maintenance)
-          ? WorkloadType.maintenance
-          : WorkloadType.flush;
-
-      final tasks = <Future<void> Function()>[];
-
-      for (final e in staged.entries) {
-        final y13 = flushYc.maybeYield();
-        if (y13 != null) await y13;
-        final path = e.key;
-        final durable = partitionStats.values
-            .any((s) => s.path == path && s.alreadyDurableForBatch);
-        if (durable) continue;
-
-        final offsets = e.value.keys.toList(growable: false)..sort();
-        final writes = <ByteWrite>[];
-        for (final off in offsets) {
-          writes.add(ByteWrite(offset: off, bytes: e.value[off]!));
-        }
-
-        if (writes.isNotEmpty) {
-          tasks.add(() async {
-            await _storage.writeManyAsBytesAt(path, writes, flush: false);
-            await _storage.flushFile(path);
-          });
-        }
-      }
-
-      if (tasks.isNotEmpty) {
-        if (scheduler.globalMax <= 0 || tasks.length <= 1) {
-          for (final t in tasks) {
-            final y = flushYc.maybeYield();
-            if (y != null) await y;
-            await t();
-          }
-        } else {
-          final int requested = (concurrency != null && concurrency > 0)
-              ? min(concurrency, tasks.length)
-              : min(scheduler.capacityTokens(workloadType), tasks.length);
-          WorkloadLease? lease;
-          try {
-            lease = await scheduler.acquire(
-              workloadType,
-              requestedTokens: requested,
-              minTokens: 1,
-              label:
-                  'TableTreePartitionManager.writeChanges.flushFiles($tableName)',
-            );
-            final int ioConcurrency = min(tasks.length, max(1, lease.tokens));
-            await ParallelProcessor.execute<void>(
-              tasks,
-              concurrency: ioConcurrency,
-              label: 'TableTreePartitionManager.writeChanges.flushFiles',
-              continueOnError: false,
-            );
-          } finally {
-            lease?.release();
-          }
-        }
-      }
-    }
-
-    // Leaf pages (without old ValueRefs) are durable — safe to reclaim toast.
-    // Skip when: (1) recovery reflush skips page redo (mixed reclaim has no
-    // after-image), or (2) leaf IO was skipped because pages were already
-    // durable for this batch (old ValueRefs still published on disk).
-    final leafAlreadyDurable = dirtyLeaves.keys.any(
-      (ptr) => getStats(ptr.partitionNo).alreadyDurableForBatch,
+    final leafAlreadyDurable = touchedLeafPartitions.any(
+      (pNo) => session.getStats(pNo).alreadyDurableForBatch,
     );
     final canReclaimOverflow = pendingOverflowReclaims.isNotEmpty &&
         recordPageRedo &&
@@ -2435,337 +1466,58 @@ final class TableTreePartitionManager {
     Uint8List? encryptionKey,
     int? encryptionKeyId,
   }) async {
-    final meta0 =
+    final meta =
         await _dataStore.tableDataManager.getTableDataMeta(table.tableUid);
-    if (meta0 == null || meta0.btreeFirstLeaf.isNull) return null;
-    var meta = meta0;
+    if (meta == null || meta.btreeFirstLeaf.isNull) return null;
     if (maxVisitedLeaves <= 0 || maxMerges <= 0) return startFrom;
+    final startPtr = startFrom ?? meta.btreeFirstLeaf;
+    if (startPtr.isNull) return null;
 
-    TreePagePtr ptr = startFrom ?? meta.btreeFirstLeaf;
-    if (ptr.isNull) return null;
+    final header = BTreeHeaderState(
+      root: meta.btreeRoot,
+      firstLeaf: meta.btreeFirstLeaf,
+      lastLeaf: meta.btreeLastLeaf,
+      height: meta.btreeHeight,
+      partitionCount: meta.btreePartitionCount,
+      nextPageNo: meta.btreeNextPageNo,
+    );
 
-    // Reuse existing writeChanges machinery by performing merges directly with staged writes.
-    final staged = <String, Map<int, Uint8List>>{};
-    final partitionStats = <int, _PartitionStats>{};
+    final res = await BTreePartitionOps.compactLeafChainCore(
+      dataStore: _dataStore,
+      storage: _storage,
+      header: header,
+      startPtr: startPtr,
+      maxVisitedLeaves: maxVisitedLeaves,
+      maxMerges: maxMerges,
+      resolvePath: (pNo) => _partitionFilePath(table, meta, pNo),
+      readLeaf: (p) => _readLeafPage(table, meta, p,
+          encryptionKey: encryptionKey, encryptionKeyId: encryptionKeyId),
+      readInternal: (p) => _readInternalPage(table, meta, p,
+          encryptionKey: encryptionKey, encryptionKeyId: encryptionKeyId),
+      publishLeaf: (p, leaf) => _publishLeafPage(table.tableUid, p, leaf),
+      publishInternal: (p, node) =>
+          _publishInternalPage(table.tableUid, p, node),
+      evictCachedPage: (p) => _evictCachedPage(table.tableUid, p),
+      encodeGlobalMetaBlob: () => TreeGlobalMetaBlobCodec.encode(
+        TreeGlobalMetaKind.table,
+        TableDataMetaCodec.encode(meta.copyWith(
+          btreeRoot: header.root,
+          btreeFirstLeaf: header.firstLeaf,
+          btreeLastLeaf: header.lastLeaf,
+          btreeHeight: header.height,
+        )),
+      ),
+      ycLabel: 'TableTreePartitionManager.compactLeafChain',
+      batchContext: batchContext,
+      encryptionKey: encryptionKey,
+      encryptionKeyId: encryptionKeyId,
+    );
 
-    _PartitionStats getStats(int pNo) =>
-        partitionStats.putIfAbsent(pNo, () => _PartitionStats());
-
-    void stageWrite(String path, int offset, Uint8List bytes) {
-      staged.putIfAbsent(path, () => <int, Uint8List>{})[offset] = bytes;
-    }
-
-    Future<void> ensureHeaderLoaded(int pNo) async {
-      final s = getStats(pNo);
-      if (s.headerLoaded) return;
-      s.path ??= _partitionFilePath(table, meta, pNo);
-      try {
-        final raw0 = await _storage.readAsBytesAt(s.path!, 0,
-            length: _dataStore.configuredPageSize);
-        if (raw0.isNotEmpty) {
-          final local =
-              _dataStore.treeMetaPageService.parsePartitionLocalFromPageBytes(
-            raw0,
-            partitionNo: pNo,
-            pageType: StorePageType.meta,
-            encryptionKey: encryptionKey,
-            encryptionKeyId: encryptionKeyId,
-          );
-          if (local != null) {
-            s.oldFileSizeInBytes = local.totalSizeBytes;
-            s.oldTotalEntries = local.totalEntryCount;
-            s.oldFlushBatchKey = local.flushBatchKey;
-            s.oldMaintBatchKey = local.maintenanceBatchKey;
-            s.freeListHeadPageNo = local.freeListHeadPageNo;
-            s.freePageCount = local.freePageCount;
-          }
-        }
-      } catch (_) {
-      } finally {
-        s.headerLoaded = true;
-      }
-    }
-
-    Future<void> pushFree(TreePagePtr pagePtr) async {
-      if (pagePtr.pageNo <= 0) return;
-      _evictCachedPage(table.tableUid, pagePtr);
-      await ensureHeaderLoaded(pagePtr.partitionNo);
-      final s = getStats(pagePtr.partitionNo);
-      s.path ??= _partitionFilePath(table, meta, pagePtr.partitionNo);
-      if (!s.dirEnsured) {
-        await _storage.ensureDirectoryExists(p.dirname(s.path!));
-        s.dirEnsured = true;
-      }
-      final next = s.freeListHeadPageNo;
-      final freeBytes = StorePageIO.buildPageBytes(
-        type: StorePageType.free,
-        encodedPayload: FreePage(nextFreePageNo: next).encodePayload(),
-        pageSize: _dataStore.configuredPageSize,
-      );
-      stageWrite(
-          s.path!, pagePtr.pageNo * _dataStore.configuredPageSize, freeBytes);
-      s.freeListHeadPageNo = pagePtr.pageNo;
-      s.freePageCount = s.freePageCount + 1;
-      s.maxPageNoWritten = max(s.maxPageNoWritten, pagePtr.pageNo);
-    }
-
-    Uint8List encodeLeaf(TreePagePtr p, BTreeLeafPage leaf) {
-      final plain = leaf.encodePayload();
-      final enc = StorePageCodec.encodePayload(
-        plain,
-        config: _config,
-        encryptionManager: _dataStore.encryptionManager,
-        encryptionKey: encryptionKey,
-        encryptionKeyId: encryptionKeyId,
-        aad: _aad(p, StorePageType.leaf),
-      );
-      return StorePageIO.buildPageBytes(
-        type: StorePageType.leaf,
-        encodedPayload: enc,
-        pageSize: _dataStore.configuredPageSize,
-      );
-    }
-
-    Uint8List encodeInternal(TreePagePtr p, BTreeInternalPage node) {
-      final plain = node.encodePayload();
-      final enc = StorePageCodec.encodePayload(
-        plain,
-        config: _config,
-        encryptionManager: _dataStore.encryptionManager,
-        encryptionKey: encryptionKey,
-        encryptionKeyId: encryptionKeyId,
-        aad: _aad(p, StorePageType.internal),
-      );
-      return StorePageIO.buildPageBytes(
-        type: StorePageType.internal,
-        encodedPayload: enc,
-        pageSize: _dataStore.configuredPageSize,
-      );
-    }
-
-    bool underfull(BTreeLeafPage leaf) {
-      if (leaf.keys.isEmpty) return false;
-      final used = leaf.estimatePayloadSize();
-      return used > 0 && used < (_dataStore.configuredPageSize * 0.25).floor();
-    }
-
-    Future<TreePagePtr> descendToLeaf(
-        Uint8List key, List<_Frame> frames) async {
-      final height = meta.btreeHeight;
-      if (height <= 0) return meta.btreeRoot;
-      TreePagePtr cur = meta.btreeRoot;
-      for (int depth = height; depth > 0; depth--) {
-        final node = await _readInternalPage(table, meta, cur,
-            encryptionKey: encryptionKey, encryptionKeyId: encryptionKeyId);
-        if (node.children.isEmpty) return meta.btreeFirstLeaf;
-        final idx = node.childIndexForKey(key);
-        frames.add(_Frame(ptr: cur, node: node, childIndex: idx));
-        cur = node.children[idx];
-      }
-      return cur;
-    }
-
-    int visited = 0;
-    int merged = 0;
-    final yc = YieldController('TableTreePartitionManager.compactLeafChain',
-        checkInterval: 30);
-
-    while (!ptr.isNull && visited < maxVisitedLeaves && merged < maxMerges) {
-      final y15 = yc.maybeYield();
-      if (y15 != null) await y15;
-      final leaf = await _readLeafPage(table, meta, ptr,
-          encryptionKey: encryptionKey, encryptionKeyId: encryptionKeyId);
-      visited++;
-      if (leaf.keys.isEmpty) {
-        ptr = leaf.next;
-        continue;
-      }
-      if (!underfull(leaf)) {
-        ptr = leaf.next;
-        continue;
-      }
-
-      // Recompute parent frame for this leaf using its first key.
-      final frames = <_Frame>[];
-      final located = await descendToLeaf(leaf.keys.first, frames);
-      if (located != ptr || frames.isEmpty) {
-        ptr = leaf.next;
-        continue;
-      }
-
-      final parentFrame = frames.last;
-      final parent = parentFrame.node;
-      final i = parentFrame.childIndex;
-      if (i + 1 >= parent.children.length) {
-        ptr = leaf.next;
-        continue;
-      }
-      final rightPtr = parent.children[i + 1];
-      if (rightPtr.isNull) {
-        ptr = leaf.next;
-        continue;
-      }
-      final right = await _readLeafPage(table, meta, rightPtr,
-          encryptionKey: encryptionKey, encryptionKeyId: encryptionKeyId);
-      if (right.keys.isEmpty) {
-        ptr = leaf.next;
-        continue;
-      }
-
-      final mergedLeaf = BTreeLeafPage(
-        prev: leaf.prev,
-        next: right.next,
-        highKey: right.highKey,
-        keys: <Uint8List>[...leaf.keys, ...right.keys],
-        values: <Uint8List>[...leaf.values, ...right.values],
-      );
-      if (!StorePageSizer.fitsInPage(
-        pageSize: _dataStore.configuredPageSize,
-        plainPayloadLen: mergedLeaf.estimatePayloadSize(),
-        config: _config,
-        encryptionManager: _dataStore.encryptionManager,
-        encryptionKeyId: encryptionKeyId,
-      )) {
-        ptr = leaf.next;
-        continue;
-      }
-
-      // Apply merge into left leaf.
-      leaf.keys.addAll(right.keys);
-      leaf.values.addAll(right.values);
-      leaf.highKey = right.highKey;
-      final oldRightNext = right.next;
-      leaf.next = oldRightNext;
-      if (!oldRightNext.isNull) {
-        final nextLeaf = await _readLeafPage(table, meta, oldRightNext,
-            encryptionKey: encryptionKey, encryptionKeyId: encryptionKeyId);
-        nextLeaf.prev = ptr;
-        final nextPath =
-            _partitionFilePath(table, meta, oldRightNext.partitionNo);
-        stageWrite(
-            nextPath,
-            oldRightNext.pageNo * _dataStore.configuredPageSize,
-            encodeLeaf(oldRightNext, nextLeaf));
-        _publishLeafPage(table.tableUid, oldRightNext, nextLeaf);
-      }
-
-      // Parent: move fence key from right child to left child, drop right child.
-      parent.setEntry(i, leaf.highKey, ptr);
-      parent.maxKeys.removeAt(i + 1);
-      parent.children.removeAt(i + 1);
-
-      // Shrink root if possible.
-      var newRootPtr = meta.btreeRoot;
-      var newHeight = meta.btreeHeight;
-      if (parentFrame.ptr == meta.btreeRoot &&
-          meta.btreeHeight == 1 &&
-          parent.children.length == 1) {
-        newRootPtr = parent.children.first;
-        newHeight = 0;
-        await pushFree(parentFrame.ptr);
-      } else {
-        final parentPath =
-            _partitionFilePath(table, meta, parentFrame.ptr.partitionNo);
-        stageWrite(
-            parentPath,
-            parentFrame.ptr.pageNo * _dataStore.configuredPageSize,
-            encodeInternal(parentFrame.ptr, parent));
-        _publishInternalPage(table.tableUid, parentFrame.ptr, parent);
-      }
-
-      // Persist leaf page and mark right as free.
-      final leftPath = _partitionFilePath(table, meta, ptr.partitionNo);
-      stageWrite(leftPath, ptr.pageNo * _dataStore.configuredPageSize,
-          encodeLeaf(ptr, leaf));
-      _publishLeafPage(table.tableUid, ptr, leaf);
-      await pushFree(rightPtr);
-
-      // Update last leaf if needed.
-      if (meta.btreeLastLeaf == rightPtr) {
-        meta = meta.copyWith(btreeLastLeaf: ptr);
-      }
-      meta = meta.copyWith(btreeRoot: newRootPtr, btreeHeight: newHeight);
-
-      merged++;
-      ptr = leaf.next;
-    }
-
-    // Stage meta pages for partitions we touched (freelist updates).
-    if (partitionStats.isNotEmpty) {
-      for (final e in partitionStats.entries) {
-        final pNo = e.key;
-        final s = e.value;
-        s.path ??= _partitionFilePath(table, meta, pNo);
-        if (!s.dirEnsured) {
-          await _storage.ensureDirectoryExists(p.dirname(s.path!));
-          s.dirEnsured = true;
-        }
-        int actualSize = 0;
-        try {
-          actualSize = await _storage.getFileSize(s.path!);
-        } catch (_) {
-          actualSize = 0;
-        }
-        final newSize = max(s.oldFileSizeInBytes, actualSize);
-        final local = PartitionLocalStats(
-          partitionNo: pNo,
-          totalEntryCount: s.oldTotalEntries,
-          totalSizeBytes: newSize,
-          freeListHeadPageNo: s.freeListHeadPageNo,
-          freePageCount: s.freePageCount,
-        ).withBatchMarkers(
-          isMaintenance: batchContext?.batchType == BatchType.maintenance,
-          batchId: batchContext?.batchId,
-          preservedFlushKey: s.oldFlushBatchKey,
-          preservedMaintKey: s.oldMaintBatchKey,
-        );
-        if (pNo == 0) {
-          final globalBlob = TreeGlobalMetaBlobCodec.encode(
-            TreeGlobalMetaKind.table,
-            TableDataMetaCodec.encode(meta),
-          );
-          stageWrite(
-            s.path!,
-            0,
-            _dataStore.treeMetaPageService.buildPartitionPage0Bytes(
-              pageSize: _dataStore.configuredPageSize,
-              partitionNo: 0,
-              pageType: StorePageType.meta,
-              partitionLocal: local,
-              treeGlobalMeta: globalBlob,
-              encryptionKey: encryptionKey,
-              encryptionKeyId: encryptionKeyId,
-            ),
-          );
-        } else {
-          stageWrite(
-            s.path!,
-            0,
-            _dataStore.treeMetaPageService.buildPartitionPage0Bytes(
-              pageSize: _dataStore.configuredPageSize,
-              partitionNo: pNo,
-              pageType: StorePageType.meta,
-              partitionLocal: local,
-              encryptionKey: encryptionKey,
-              encryptionKeyId: encryptionKeyId,
-            ),
-          );
-        }
-      }
-    }
-
-    // Flush staged writes.
-    for (final e in staged.entries) {
-      final path = e.key;
-      final offsets = e.value.keys.toList(growable: false)..sort();
-      final writes = <ByteWrite>[
-        for (final off in offsets) ByteWrite(offset: off, bytes: e.value[off]!),
-      ];
-      await _storage.writeManyAsBytesAt(path, writes, flush: false);
-    }
-
-    // Persist updated table data meta (structure pointers) in cache; page 0 already staged.
     final compactedMeta = meta.copyWith(
+      btreeRoot: header.root,
+      btreeFirstLeaf: header.firstLeaf,
+      btreeLastLeaf: header.lastLeaf,
+      btreeHeight: header.height,
       timestamps: Timestamps(
           created: meta.timestamps.created, modified: DateTime.now()),
     );
@@ -2781,12 +1533,7 @@ final class TableTreePartitionManager {
       persistToDisk: false,
     );
 
-    // Return cursor to continue.
-    // IMPORTANT:
-    // If we didn't perform any merges in this budget window, do NOT continue scanning
-    // (otherwise background compaction degenerates into a full-tree scan over time).
-    if (merged == 0) return null;
-    return ptr.isNull ? null : ptr;
+    return res.nextCursor;
   }
 
   /// Synchronous primary-key point lookup from resident B+Tree page cache only.
@@ -3165,7 +1912,7 @@ final class TableTreePartitionManager {
           encryptionManager: _dataStore.encryptionManager,
           encryptionKey: encryptionKey,
           encryptionKeyId: encryptionKeyId,
-          aad: _aad(ptr, parsed.type),
+          aad: BTreePartitionOps.aad(ptr, parsed.type),
         );
         leaf = BTreeLeafPage.tryDecodePayload(payload) ?? BTreeLeafPage.empty();
       } catch (e) {
@@ -3991,30 +2738,6 @@ final class TableTreePartitionManager {
 
 enum _OpType { put, del }
 
-/// Tracks per-partition statistics during batch write.
-final class _PartitionStats {
-  String? path;
-  bool dirEnsured = false;
-  int recordsDelta = 0;
-  int maxPageNoWritten = 0;
-
-  // Loaded from PartitionMetaPage (pageNo=0) when available.
-  bool headerLoaded = false;
-  int oldTotalEntries = 0;
-  int oldFileSizeInBytes = 0;
-  BatchKey64 oldFlushBatchKey = BatchKey64.zero;
-  BatchKey64 oldMaintBatchKey = BatchKey64.zero;
-
-  /// True when on-disk page0 already carries this batch's durable marker.
-  bool alreadyDurableForBatch = false;
-
-  // Freelist state (per-partition).
-  int oldFreeListHeadPageNo = -1;
-  int oldFreePageCount = 0;
-  int freeListHeadPageNo = -1;
-  int freePageCount = 0;
-}
-
 final class _TableOp {
   final String pk;
   final Uint8List pkBytes;
@@ -4030,11 +2753,4 @@ final class _TableOp {
     required this.record,
     this.isInsert = false,
   });
-}
-
-final class _Frame {
-  final TreePagePtr ptr;
-  final BTreeInternalPage node;
-  final int childIndex;
-  _Frame({required this.ptr, required this.node, required this.childIndex});
 }

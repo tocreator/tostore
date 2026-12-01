@@ -423,13 +423,17 @@ class LogConfig {
 @Deprecated('Use LogLevel instead')
 enum LogType { info, debug, warn, error, critical }
 
+Object? _logJsonFallback(Object? object) => object?.toString();
+
+const JsonEncoder _safeJsonEncoder = JsonEncoder(_logJsonFallback);
+
 String _stringifyLogMessage(Object? object) {
   String value = '';
   try {
     if (object is String) {
       value = object;
     } else if (object is Map || object is List) {
-      value = jsonEncode(object);
+      value = _safeJsonEncoder.convert(object);
     } else {
       value = object.toString();
     }

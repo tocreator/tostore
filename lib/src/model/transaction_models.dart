@@ -64,34 +64,6 @@ class TransactionEntry {
     required this.beforeRecord,
     required this.timestamp,
   });
-
-  Map<String, dynamic> toJson() {
-    return {
-      'transactionId': transactionId,
-      'tableUid': tableUid,
-      'operation': operation.toString().split('.').last,
-      'primaryKeyName': primaryKeyName,
-      'primaryKeyValue': primaryKeyValue,
-      'before': beforeRecord,
-      'timestamp': timestamp.toIso8601String(),
-    };
-  }
-
-  factory TransactionEntry.fromJson(Map<String, dynamic> json) {
-    final opStr = json['operation'] as String;
-    final op = BufferOperationType.values.firstWhere(
-        (e) => e.toString().split('.').last == opStr,
-        orElse: () => BufferOperationType.insert);
-    return TransactionEntry(
-      transactionId: json['transactionId'] as String,
-      tableUid: TableUid((json['tableUid'] ?? json['tableName']) as String),
-      operation: op,
-      primaryKeyName: json['primaryKeyName'] as String,
-      primaryKeyValue: json['primaryKeyValue'],
-      beforeRecord: json['before'] as Map<String, dynamic>?,
-      timestamp: DateTime.parse(json['timestamp'] as String),
-    );
-  }
 }
 
 /// Partition-level meta for transactions
@@ -124,15 +96,6 @@ class TransactionPartitionMeta {
     );
   }
 
-  Map<String, dynamic> toJson() {
-    return {
-      'partitionIndex': partitionIndex,
-      'totalCount': totalCount,
-      'committedCount': committedCount,
-      'rolledBackCount': rolledBackCount,
-    };
-  }
-
   factory TransactionPartitionMeta.fromJson(Map<String, dynamic> json) {
     return TransactionPartitionMeta(
       partitionIndex: json['partitionIndex'] as int,
@@ -163,13 +126,6 @@ class TransactionMainMeta {
       activePartitions:
           activePartitions ?? Set<int>.from(this.activePartitions),
     );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'currentPartitionIndex': currentPartitionIndex,
-      'activePartitions': activePartitions.toList(),
-    };
   }
 
   factory TransactionMainMeta.fromJson(Map<String, dynamic> json) {

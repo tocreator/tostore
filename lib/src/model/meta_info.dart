@@ -27,9 +27,6 @@ final class TreePagePtr {
   /// Whether this pointer is null (invalid).
   bool get isNull => partitionNo < 0 || pageNo < 0;
 
-  /// Compact JSON serialization.
-  Map<String, dynamic> toJson() => {'p': partitionNo, 'g': pageNo};
-
   /// Deserialize from compact JSON.
   static TreePagePtr fromJson(Map<String, dynamic>? json) {
     if (json == null) return nullPtr;
@@ -382,26 +379,6 @@ class TableDataMeta {
     );
   }
 
-  /// serialize to json
-  Map<String, dynamic> toJson() {
-    return {
-      'version': version,
-      'tableUid': tableUid,
-      'totalSizeBytes': totalSizeBytes,
-      'totalRecordCount': totalRecordCount,
-      'timestamps': timestamps.toJson(),
-      if (maxAutoIncrementId != null) 'maxAutoIncrementId': maxAutoIncrementId,
-      'btreeNextPageNo': btreeNextPageNo,
-      'btreePartitionCount': btreePartitionCount,
-      'overflowPartitionCount': overflowPartitionCount,
-      'overflowTotalSizeBytes': overflowTotalSizeBytes,
-      'btreeRoot': btreeRoot.toJson(),
-      'btreeFirstLeaf': btreeFirstLeaf.toJson(),
-      'btreeLastLeaf': btreeLastLeaf.toJson(),
-      'btreeHeight': btreeHeight,
-    };
-  }
-
   @override
   String toString() =>
       'TableDataMeta(version: $version, tableUid: $tableUid, totalSizeBytes: $totalSizeBytes, overflowTotalSizeBytes: $overflowTotalSizeBytes, totalRecordCount: $totalRecordCount, btreePartitionCount: $btreePartitionCount, overflowPartitionCount: $overflowPartitionCount, btreeHeight: $btreeHeight, btreeRoot: $btreeRoot)';
@@ -694,60 +671,6 @@ class SchemaPartitionMeta {
     );
   }
 
-  factory SchemaPartitionMeta.fromJson(Map<String, dynamic> json) {
-    return SchemaPartitionMeta(
-      version: resolveVersionValue(
-          json['version'], InternalConfig.legacySchemaVersion),
-      index: json['index'] as int,
-      fileSizeInBytes: json['fileSizeInBytes'] as int,
-      tableUids: _tableUidListFromJson(json['tableUids'] ?? json['tableNames']),
-      tableSizes: _tableUidIntMapFromJson(json['tableSizes'] as Map),
-      tableSchemas: _tableUidDynamicMapFromJson(json['tableSchemas'] as Map),
-      tableFieldLayouts: json['tableFieldLayouts'] is Map
-          ? _tableUidDynamicMapFromJson(json['tableFieldLayouts'] as Map)
-          : <TableUid, dynamic>{},
-      timestamps:
-          Timestamps.fromJson(json['timestamps'] as Map<String, dynamic>),
-      dirIndex: json['dirIndex'] as int?,
-    );
-  }
-
-  static List<TableUid> _tableUidListFromJson(dynamic raw) {
-    if (raw is! List) return const <TableUid>[];
-    return raw.map((e) => TableUid(e as String)).toList();
-  }
-
-  static Map<TableUid, int> _tableUidIntMapFromJson(Map raw) {
-    return Map<TableUid, int>.fromEntries(
-      raw.entries.map(
-        (e) => MapEntry(TableUid(e.key as String), (e.value as num).toInt()),
-      ),
-    );
-  }
-
-  static Map<TableUid, dynamic> _tableUidDynamicMapFromJson(Map raw) {
-    return Map<TableUid, dynamic>.fromEntries(
-      raw.entries.map(
-        (e) => MapEntry(TableUid(e.key as String), e.value),
-      ),
-    );
-  }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'version': version,
-      'index': index,
-      'fileSizeInBytes': fileSizeInBytes,
-      'tableUids': tableUids.map((u) => u.value).toList(),
-      'tableSizes': tableSizes.map((k, v) => MapEntry(k.value, v)),
-      'tableSchemas': tableSchemas.map((k, v) => MapEntry(k.value, v)),
-      'tableFieldLayouts':
-          tableFieldLayouts.map((k, v) => MapEntry(k.value, v)),
-      'timestamps': timestamps.toJson(),
-      if (dirIndex != null) 'dirIndex': dirIndex,
-    };
-  }
-
   @override
   String toString() {
     return 'SchemaPartitionMeta(version: $version, index: $index, fileSizeInBytes: $fileSizeInBytes, tableUids: $tableUids, tableSizes: $tableSizes, timestamps: $timestamps)';
@@ -952,25 +875,6 @@ class IndexMeta {
     );
   }
 
-  Map<String, dynamic> toJson() {
-    return {
-      'version': version,
-      'indexUid': indexUid,
-      'tableUid': tableUid,
-      'isUnique': isUnique,
-      'isBuilding': isBuilding,
-      'totalSizeBytes': totalSizeBytes,
-      'totalEntryCount': totalEntryCount,
-      'timestamps': timestamps.toJson(),
-      'btreeNextPageNo': btreeNextPageNo,
-      'btreePartitionCount': btreePartitionCount,
-      'btreeRoot': btreeRoot.toJson(),
-      'btreeFirstLeaf': btreeFirstLeaf.toJson(),
-      'btreeLastLeaf': btreeLastLeaf.toJson(),
-      'btreeHeight': btreeHeight,
-    };
-  }
-
   @override
   String toString() {
     return 'IndexMeta(version: $version, indexUid: $indexUid, tableUid: $tableUid, isBuilding: $isBuilding, totalSizeBytes: $totalSizeBytes, totalEntryCount: $totalEntryCount, btreePartitionCount: $btreePartitionCount, btreeHeight: $btreeHeight, btreeRoot: $btreeRoot)';
@@ -1132,23 +1036,6 @@ class DirectoryMappingString {
       idToDir: i2d,
       dirToFileCount: d2c,
     );
-  }
-
-  Map<String, dynamic> toJson() {
-    final Map<String, int> i2d = <String, int>{};
-    idToDir.forEach((key, value) {
-      i2d[key] = value;
-    });
-
-    final Map<String, int> d2c = <String, int>{};
-    dirToFileCount.forEach((key, value) {
-      d2c[key.toString()] = value;
-    });
-
-    return {
-      'idToDir': i2d,
-      'dirToFileCount': d2c,
-    };
   }
 
   /// Get directory index for a given task/partition ID.

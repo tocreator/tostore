@@ -16,6 +16,10 @@ import '../../model/table_schema.dart';
 import '../engine/data_store_impl.dart';
 import '../query/query_condition.dart';
 
+Object? _fkJsonFallback(Object? object) => object?.toString();
+
+const JsonEncoder _fkJsonEncoder = JsonEncoder(_fkJsonFallback);
+
 /// ForeignKeyManager: Foreign key manager
 ///
 /// Responsible for:
@@ -2466,12 +2470,14 @@ class ForeignKeyManager {
       final fkTable = await _dataStore.getTableContext(fkTableName);
 
       for (final fk in schema.foreignKeys) {
+        final fkFieldsJson = _fkJsonEncoder.convert(fk.fields);
+        final refFieldsJson = _fkJsonEncoder.convert(fk.referencedFields);
         final fkData = <String, dynamic>{
           'referenced_table': fk.referencedTable,
           'referencing_table': referencingName,
           'fk_name': fk.actualName,
-          'fk_fields': jsonEncode(fk.fields),
-          'ref_fields': jsonEncode(fk.referencedFields),
+          'fk_fields': fkFieldsJson,
+          'ref_fields': refFieldsJson,
           'on_delete': fk.onDelete.toString().split('.').last,
           'on_update': fk.onUpdate.toString().split('.').last,
           'enabled': fk.enabled,
@@ -2487,10 +2493,8 @@ class ForeignKeyManager {
               existingRecord['on_update']?.toString() !=
                   fk.onUpdate.toString().split('.').last ||
               existingRecord['enabled'] != fk.enabled ||
-              existingRecord['fk_fields']?.toString() !=
-                  jsonEncode(fk.fields) ||
-              existingRecord['ref_fields']?.toString() !=
-                  jsonEncode(fk.referencedFields);
+              existingRecord['fk_fields']?.toString() != fkFieldsJson ||
+              existingRecord['ref_fields']?.toString() != refFieldsJson;
 
           if (needsUpdate) {
             if (oldReferenced != fk.referencedTable) {

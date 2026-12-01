@@ -6,6 +6,7 @@ import '../model/result_status.dart';
 import '../model/result_type.dart';
 import '../model/sparse_vector_data.dart';
 import '../model/table_schema.dart' show VectorData;
+import '../model/value_ref.dart';
 import 'platform_byte_data.dart';
 
 /// A compact high-performance binary codec for `Map<String, dynamic>`.
@@ -34,7 +35,15 @@ class BinaryMapCodec {
   // MessagePack ext types
   static const int _extTypeBigInt = 1;
   static const int _extTypeVector = 2;
+  static const int extTypeOverflowRef = 3;
   static const int _extTypeSparseVector = 4;
+
+  // On dart2js, int is backed by IEEE-754 double and BigInt.isValidInt is true
+  // for all finite doubles (~±1.8e308), so values outside ±(2^53-1) lose
+  // precision or corrupt 64-bit encoding if coerced to int.
+  static const bool _isJsNumber = identical(0, 0.0);
+  static final BigInt _jsSafeIntMin = BigInt.parse('-9007199254740991');
+  static final BigInt _jsSafeIntMax = BigInt.parse('9007199254740991');
 
   /// String header matching released [WalEncoder] / [BinaryMapCodec]:
   /// fixstr if UTF-8 length &lt; 32, otherwise str32.
@@ -78,7 +87,7 @@ class BinaryMapCodec {
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: Map size $count exceeds maximum limit of $maxMapSize.',
+              'Binary codec: Map size $count exceeds maximum limit of $maxMapSize.',
         )
       ]);
     }
@@ -101,7 +110,7 @@ class BinaryMapCodec {
   }) {
     if (data.isEmpty) return null;
     try {
-      final r = _Reader(data);
+      final r = MsgPackReader(data);
       final v = _readValue(r);
       if (v is! Map<String, dynamic>) return null;
       // WAL frames size the payload to the map. If later appends made a torn
@@ -127,45 +136,43 @@ class BinaryMapCodec {
   static dynamic decodeValue(Uint8List data) {
     if (data.isEmpty) return null;
     try {
-      final r = _Reader(data);
+      final r = MsgPackReader(data);
       return _readValue(r);
     } catch (_) {
       return null;
     }
   }
 
-  /// MessagePack value serializer writing directly to [BytesBuilder].
-  ///
-  /// Hot path optimized: evaluates the most frequent database column types first
-  /// (int -> String -> null -> bool -> double -> Uint8List -> List -> Map -> extensions).
-  static void _writeValue(BytesBuilder b, dynamic value) {
-    // 1. int (dominant in IDs, foreign keys, flags, timestamps)
+  /// Shared MessagePack value encoder used by both [BinaryMapCodec] and [BinarySchemaCodec].
+  static void writeValue(BytesBuilder b, dynamic value,
+      {bool schemaMode = false}) {
+    // 1. int
     if (value is int) {
       if (value >= 0 && value < 128) {
-        b.addByte(value); // positive fixint
+        b.addByte(value);
         return;
       }
       if (value >= -32 && value < 0) {
-        b.addByte(0xE0 | (value & 0x1F)); // negative fixint
+        b.addByte(0xE0 | (value & 0x1F));
         return;
       }
       if (value >= -0x80000000 && value <= 0x7FFFFFFF) {
-        b.addByte(0xD2); // int32
+        b.addByte(0xD2);
         _writeI32be(b, value);
         return;
       }
-      b.addByte(0xD3); // int64
+      b.addByte(0xD3);
       _writeI64be(b, value);
       return;
     }
 
-    // 2. String (dominant in text, UUIDs, identifiers, status, JSON payload)
+    // 2. String
     if (value is String) {
       _writeString(b, value);
       return;
     }
 
-    // 3. null (frequent in nullable fields)
+    // 3. null
     if (value == null) {
       b.addByte(0xC0);
       return;
@@ -177,20 +184,40 @@ class BinaryMapCodec {
       return;
     }
 
-    // 5. double (numeric metrics, currencies, coordinates)
+    // 5. double
     if (value is double) {
       b.addByte(0xCB);
       _writeF64be(b, value);
       return;
     }
 
-    // 6. Uint8List (binary blobs, encrypted payloads)
+    // 6. Uint8List
     if (value is Uint8List) {
       _writeBinary(b, value);
       return;
     }
 
-    // 7. List
+    // 7. VectorData & SparseVectorData
+    if (value is VectorData) {
+      if (schemaMode) {
+        final f64 = Float64List.fromList(value.values);
+        _writeBinary(b, f64.buffer.asUint8List());
+      } else {
+        _writeVectorExt(b, value);
+      }
+      return;
+    }
+
+    if (value is SparseVectorData) {
+      if (schemaMode) {
+        _writeBinary(b, value.toBytes());
+      } else {
+        _writeSparseVectorExt(b, value);
+      }
+      return;
+    }
+
+    // 8. List
     if (value is List) {
       final int length = value.length;
       if (length > maxArraySize) {
@@ -198,19 +225,19 @@ class BinaryMapCodec {
           GeneralStatus(
             type: ResultType.engError,
             message:
-                'Binary map codec: Array size $length exceeds maximum limit of $maxArraySize.',
+                'Binary codec: Array size $length exceeds maximum limit of $maxArraySize.',
           )
         ]);
       }
       b.addByte(0xDD); // array32
       _writeU32be(b, length);
       for (int i = 0; i < length; i++) {
-        _writeValue(b, value[i]);
+        writeValue(b, value[i], schemaMode: schemaMode);
       }
       return;
     }
 
-    // 8. Map
+    // 9. Map
     if (value is Map) {
       final int count = value.length;
       if (count > maxMapSize) {
@@ -218,7 +245,7 @@ class BinaryMapCodec {
           GeneralStatus(
             type: ResultType.engError,
             message:
-                'Binary map codec: Map size $count exceeds maximum limit of $maxMapSize.',
+                'Binary codec: Map size $count exceeds maximum limit of $maxMapSize.',
           )
         ]);
       }
@@ -226,24 +253,27 @@ class BinaryMapCodec {
       _writeU32be(b, count);
       for (final e in value.entries) {
         _writeString(b, e.key.toString());
-        _writeValue(b, e.value);
+        writeValue(b, e.value, schemaMode: schemaMode);
       }
       return;
     }
 
-    // 9. Infrequent extensions: BigInt & VectorData
+    // 10. BigInt
     if (value is BigInt) {
+      if (schemaMode &&
+          (_isJsNumber
+              ? (value >= _jsSafeIntMin && value <= _jsSafeIntMax)
+              : value.isValidInt)) {
+        writeValue(b, value.toInt(), schemaMode: true);
+        return;
+      }
       _writeBigIntExt(b, value);
       return;
     }
 
-    if (value is VectorData) {
-      _writeVectorExt(b, value);
-      return;
-    }
-
-    if (value is SparseVectorData) {
-      _writeSparseVectorExt(b, value);
+    // 11. Field-level overflow pointer (schema mode)
+    if (schemaMode && value is ValueRef) {
+      _writeOverflowRefExt(b, value);
       return;
     }
 
@@ -254,6 +284,33 @@ class BinaryMapCodec {
 
     // Unsupported fallback: encode as null
     b.addByte(0xC0);
+  }
+
+  static void _writeValue(BytesBuilder b, dynamic value) =>
+      writeValue(b, value);
+
+  static void _writeOverflowRefExt(BytesBuilder b, ValueRef ref) {
+    final payload = ref.encode();
+    final len = payload.length;
+    if (len <= 0xff) {
+      b.addByte(0xC7);
+      b.addByte(len);
+      b.addByte(extTypeOverflowRef);
+      b.add(payload);
+      return;
+    }
+    if (len <= 0xffff) {
+      b.addByte(0xC8);
+      b.addByte((len >> 8) & 0xFF);
+      b.addByte(len & 0xFF);
+      b.addByte(extTypeOverflowRef);
+      b.add(payload);
+      return;
+    }
+    b.addByte(0xC9);
+    _writeU32be(b, len);
+    b.addByte(extTypeOverflowRef);
+    b.add(payload);
   }
 
   /// Encodes a string into standard MessagePack bytes.
@@ -272,7 +329,7 @@ class BinaryMapCodec {
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: String length $len exceeds maximum limit of $maxStringLength.',
+              'Binary codec: String length $len exceeds maximum limit of $maxStringLength.',
         )
       ]);
     }
@@ -303,7 +360,7 @@ class BinaryMapCodec {
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: String length $encLen exceeds maximum limit of $maxStringLength.',
+              'Binary codec: String length $encLen exceeds maximum limit of $maxStringLength.',
         )
       ]);
     }
@@ -319,7 +376,7 @@ class BinaryMapCodec {
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: Binary length $len exceeds maximum limit of $maxBinaryLength.',
+              'Binary codec: Binary length $len exceeds maximum limit of $maxBinaryLength.',
         )
       ]);
     }
@@ -394,7 +451,7 @@ class BinaryMapCodec {
   }
 
   /// Decode MessagePack value with branch optimization for dominant data types.
-  static dynamic _readValue(_Reader r) {
+  static dynamic readValue(MsgPackReader r, {bool schemaMode = false}) {
     final byte = r.u8();
 
     // 1. positive fixint (0x00 ~ 0x7F) - extremely hot
@@ -426,33 +483,35 @@ class BinaryMapCodec {
       case 0xC6: // bin 32
         return _readBinary(r, r.u32be());
       case 0xDD: // array 32
-        return _readArray(r, r.u32be());
+        return _readArray(r, r.u32be(), schemaMode: schemaMode);
       case 0xDF: // map 32
-        return _readMap(r, r.u32be());
+        return _readMap(r, r.u32be(), schemaMode: schemaMode);
       case 0xC7: // ext 8
-        return _readExt(r, r.u8());
+        return _readExt(r, r.u8(), schemaMode: schemaMode);
       case 0xC8: // ext 16
-        return _readExt(r, r.u16be());
+        return _readExt(r, r.u16be(), schemaMode: schemaMode);
       case 0xC9: // ext 32
-        return _readExt(r, r.u32be());
+        return _readExt(r, r.u32be(), schemaMode: schemaMode);
       default:
         throw DbException([
           GeneralStatus(
             type: ResultType.engError,
             message:
-                'Binary map codec: Unsupported MessagePack type: 0x${byte.toRadixString(16)}',
+                'Binary codec: Unsupported MessagePack type: 0x${byte.toRadixString(16)}',
           )
         ]);
     }
   }
 
-  static String _readString(_Reader r, int len) {
+  static dynamic _readValue(MsgPackReader r) => readValue(r);
+
+  static String _readString(MsgPackReader r, int len) {
     if (len > maxStringLength) {
       throw DbException([
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: String length $len exceeds maximum limit of $maxStringLength.',
+              'Binary codec: String length $len exceeds maximum limit of $maxStringLength.',
         )
       ]);
     }
@@ -460,9 +519,6 @@ class BinaryMapCodec {
     return _decodeUtf8(view);
   }
 
-  /// ASCII strings (short keys, IDs, enums <= 64 bytes) skip the UTF-8 state machine.
-  /// Longer texts directly delegate to utf8.decode to leverage VM-native SIMD acceleration
-  /// and avoid Dart-level double-scan overhead.
   static String _decodeUtf8(Uint8List view) {
     final int n = view.length;
     if (n <= 64) {
@@ -476,97 +532,101 @@ class BinaryMapCodec {
     return utf8.decode(view, allowMalformed: true);
   }
 
-  static Uint8List _readBinary(_Reader r, int len) {
+  static Uint8List _readBinary(MsgPackReader r, int len) {
     if (len > maxBinaryLength) {
       throw DbException([
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: Binary length $len exceeds maximum limit of $maxBinaryLength.',
+              'Binary codec: Binary length $len exceeds maximum limit of $maxBinaryLength.',
         )
       ]);
     }
     return r.bytesCopy(len);
   }
 
-  static List<dynamic> _readArray(_Reader r, int count) {
+  static List<dynamic> _readArray(MsgPackReader r, int count,
+      {bool schemaMode = false}) {
     if (count > maxArraySize) {
       throw DbException([
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: Array size $count exceeds maximum limit of $maxArraySize.',
+              'Binary codec: Array size $count exceeds maximum limit of $maxArraySize.',
         )
       ]);
     }
     final out = <dynamic>[];
     out.length = count;
     for (int i = 0; i < count; i++) {
-      out[i] = _readValue(r);
+      out[i] = readValue(r, schemaMode: schemaMode);
     }
     return out;
   }
 
-  static Map<String, dynamic> _readMap(_Reader r, int count) {
+  static Map<String, dynamic> _readMap(MsgPackReader r, int count,
+      {bool schemaMode = false}) {
     if (count > maxMapSize) {
       throw DbException([
         GeneralStatus(
           type: ResultType.engError,
           message:
-              'Binary map codec: Map size $count exceeds maximum limit of $maxMapSize.',
+              'Binary codec: Map size $count exceeds maximum limit of $maxMapSize.',
         )
       ]);
     }
     final out = <String, dynamic>{};
     for (int i = 0; i < count; i++) {
-      final k = _readValue(r);
+      final k = readValue(r, schemaMode: schemaMode);
       if (k is! String) {
         throw DbException([
           GeneralStatus(
             type: ResultType.engError,
             message:
-                'Binary map codec: Map key must be string, got: ${k.runtimeType}.',
+                'Binary codec: Map key must be string, got: ${k.runtimeType}.',
           )
         ]);
       }
-      out[k] = _readValue(r);
+      out[k] = readValue(r, schemaMode: schemaMode);
     }
     return out;
   }
 
-  static dynamic _readExt(_Reader r, int len) {
+  static dynamic _readExt(MsgPackReader r, int len, {bool schemaMode = false}) {
     final type = r.u8();
     final payload = r.bytesCopy(len);
     if (type == _extTypeBigInt) {
       final s = utf8.decode(payload, allowMalformed: true);
       return BigInt.tryParse(s) ?? BigInt.zero;
     }
-    if (type == _extTypeVector) {
+    if (schemaMode && type == extTypeOverflowRef) {
+      return ValueRef.tryDecode(payload) ?? payload;
+    }
+    if (!schemaMode && type == _extTypeVector) {
       try {
         return VectorData.fromBytes(payload);
       } catch (_) {
         return null;
       }
     }
-    if (type == _extTypeSparseVector) {
+    if (!schemaMode && type == _extTypeSparseVector) {
       try {
         return SparseVectorData.fromBytes(payload);
       } catch (_) {
         return null;
       }
     }
-    // Unknown extension: return raw bytes.
     return payload;
   }
 }
 
 /// Zero-allocation Reader for MessagePack decoding.
-final class _Reader {
+final class MsgPackReader {
   final Uint8List b;
   late final ByteData _bd;
   int off = 0;
 
-  _Reader(this.b) {
+  MsgPackReader(this.b) {
     _bd = ByteData.sublistView(b);
   }
 
@@ -641,7 +701,7 @@ final class _Reader {
       GeneralStatus(
         type: ResultType.engError,
         message:
-            'Binary map codec: Read beyond buffer. Offset: $off, Buffer length: ${b.length}.',
+            'Binary codec: Read beyond buffer. Offset: $off, Buffer length: ${b.length}.',
       )
     ]);
   }

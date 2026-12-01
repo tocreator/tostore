@@ -1061,6 +1061,9 @@ class _WmbpStorageVolume implements WmbpPageVolume {
   }
 
   @override
+  bool get supportsSyncWrite => _committing;
+
+  @override
   void writeAtSync(
     String category,
     int partitionNo,

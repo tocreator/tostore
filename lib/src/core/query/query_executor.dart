@@ -15,6 +15,7 @@ import '../../model/query_aggregation.dart';
 import '../../model/query_result.dart';
 import '../../model/result_status.dart';
 import '../../model/result_type.dart';
+import '../../model/sparse_vector_data.dart';
 import '../../model/table_context.dart';
 import '../../model/table_identity.dart';
 import '../../model/table_schema.dart';
@@ -5294,14 +5295,40 @@ int _buildQuerySignatureHash({
   List<QueryAggregation>? aggregations,
 }) {
   int hash = 2166136261;
+  ByteData? floatBuf;
 
   void hashByte(int b) {
-    hash ^= b;
-    hash = (hash * 16777619) & 0xFFFFFFFF;
+    hash ^= b & 0xFF;
+    // 32-bit FNV-1a multiply split into 16-bit halves so dart2js (53-bit double)
+    // stays exact without overflowing 2^53.
+    final int lo = (hash & 0xFFFF) * 16777619;
+    final int hi = (((hash >>> 16) * 16777619) & 0xFFFF) * 65536;
+    hash = (lo + hi) & 0xFFFFFFFF;
+  }
+
+  void hashUint32(int v) {
+    hashByte(v & 0xFF);
+    hashByte((v >>> 8) & 0xFF);
+    hashByte((v >>> 16) & 0xFF);
+    hashByte((v >>> 24) & 0xFF);
+  }
+
+  void hashFloat64(double v) {
+    if (v.isNaN) {
+      hashByte(0x7F);
+      return;
+    }
+    final double norm = v == 0.0 ? 0.0 : v;
+    final buf = floatBuf ??= ByteData(8);
+    buf.setFloat64(0, norm, Endian.little);
+    for (int i = 0; i < 8; i++) {
+      hashByte(buf.getUint8(i));
+    }
   }
 
   void hashString(String s) {
     final codeUnits = s.codeUnits;
+    hashUint32(codeUnits.length);
     for (int i = 0; i < codeUnits.length; i++) {
       final unit = codeUnits[i];
       if (unit <= 0x7f) {
@@ -5313,7 +5340,11 @@ int _buildQuerySignatureHash({
     }
   }
 
-  void hashObject(dynamic obj) {
+  void hashObject(dynamic obj, [int depth = 0]) {
+    if (depth > 32) {
+      hashByte(0xFE);
+      return;
+    }
     if (obj == null) {
       hashByte(0x00);
     } else if (obj is bool) {
@@ -5323,33 +5354,88 @@ int _buildQuerySignatureHash({
       hashString(obj.toString());
     } else if (obj is double) {
       hashByte(obj.isNaN || obj.isInfinite ? 0x04 : 0x05);
-      hashString(obj.toString());
+      hashFloat64(obj);
     } else if (obj is String) {
       hashByte(0x06);
       hashString(obj);
     } else if (obj is Map) {
       hashByte(0x07);
+      hashUint32(obj.length);
       final sortedKeys = obj.keys.map((k) => k.toString()).toList()..sort();
       for (final k in sortedKeys) {
         hashString(k);
-        hashObject(obj[k]);
+        hashByte(0x3A);
+        hashObject(obj[k], depth + 1);
       }
+      hashByte(0x17);
+    } else if (obj is Uint8List) {
+      hashByte(0x0D);
+      hashUint32(obj.length);
+      for (int i = 0; i < obj.length; i++) {
+        hashByte(obj[i]);
+      }
+      hashByte(0x1D);
+    } else if (obj is VectorData) {
+      hashByte(0x0F);
+      final vals = obj.values;
+      hashUint32(vals.length);
+      for (int i = 0; i < vals.length; i++) {
+        hashFloat64(vals[i]);
+      }
+      hashByte(0x1F);
+    } else if (obj is SparseVectorData) {
+      hashByte(0x10);
+      final idx = obj.indices;
+      final vals = obj.values;
+      final int n = idx.length < vals.length ? idx.length : vals.length;
+      hashUint32(n);
+      for (int i = 0; i < n; i++) {
+        hashUint32(idx[i]);
+        hashFloat64(vals[i]);
+      }
+      hashByte(0x20);
     } else if (obj is List) {
       hashByte(0x08);
+      hashUint32(obj.length);
       for (final item in obj) {
-        hashObject(item);
+        hashObject(item, depth + 1);
       }
+      hashByte(0x18);
     } else if (obj is DateTime) {
       hashByte(0x09);
       hashString(obj.toUtc().toIso8601String());
+    } else if (obj is Set) {
+      hashByte(0x0B);
+      hashUint32(obj.length);
+      final int savedHash = hash;
+      final itemHashes = <int>[];
+      for (final item in obj) {
+        hash = 2166136261;
+        hashObject(item, depth + 1);
+        itemHashes.add(hash);
+      }
+      hash = savedHash;
+      itemHashes.sort();
+      for (int i = 0; i < itemHashes.length; i++) {
+        hashUint32(itemHashes[i]);
+      }
+      hashByte(0x1B);
+    } else if (obj is BigInt) {
+      hashByte(0x0C);
+      hashString(obj.toString());
+    } else if (obj is Enum) {
+      hashByte(0x0E);
+      hashString(obj.toString());
     } else {
       hashByte(0x0A);
       try {
-        final dynamic toJsonResult = (obj as dynamic).toJson();
-        hashObject(toJsonResult);
-      } catch (_) {
-        hashString(obj.toString());
-      }
+        final dynamic jsonVal = (obj as dynamic).toJson();
+        if (!identical(jsonVal, obj)) {
+          hashObject(jsonVal, depth + 1);
+          return;
+        }
+      } catch (_) {}
+      hashString(obj.toString());
     }
   }
 

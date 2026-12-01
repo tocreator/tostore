@@ -3044,66 +3044,33 @@ class MigrationManager {
     if (operations.isEmpty) return '[]';
     final parts = <String>[];
     for (final op in operations) {
-      switch (op.type) {
-        case MigrationType.addField:
-          parts.add('addField(${op.field?.name ?? op.fieldName ?? "?"})');
-          break;
-        case MigrationType.removeField:
-          parts.add('removeField(${op.fieldName ?? "?"})');
-          break;
-        case MigrationType.renameField:
-          parts
-              .add('renameField(${op.fieldName ?? "?"}->${op.newName ?? "?"})');
-          break;
-        case MigrationType.modifyField:
-          parts.add(
-              'modifyField(${op.fieldUpdate?.name ?? op.fieldName ?? "?"})');
-          break;
-        case MigrationType.addIndex:
-          parts.add(
-              'addIndex(${op.index?.actualIndexName ?? op.indexName ?? "?"})');
-          break;
-        case MigrationType.removeIndex:
-          parts.add('removeIndex(${op.indexName ?? "?"})');
-          break;
-        case MigrationType.modifyIndex:
-          parts.add(
-              'modifyIndex(${op.index?.actualIndexName ?? op.indexName ?? "?"})');
-          break;
-        case MigrationType.renameIndex:
-          parts
-              .add('renameIndex(${op.indexName ?? "?"}->${op.newName ?? "?"})');
-          break;
-        case MigrationType.renameTable:
-          parts.add('renameTable(${op.newTableName ?? "?"})');
-          break;
-        case MigrationType.setPrimaryKeyConfig:
-          parts.add('setPrimaryKeyConfig');
-          break;
-        case MigrationType.setTableTtlConfig:
-          parts.add('setTableTtlConfig');
-          break;
-        case MigrationType.setTableCapacityConfig:
-          parts.add('setTableCapacityConfig');
-          break;
-        case MigrationType.dropTable:
-          parts.add('dropTable');
-          break;
-        case MigrationType.addForeignKey:
-          parts.add(
-              'addForeignKey(${op.foreignKey?.actualName ?? op.foreignKeyName ?? "?"})');
-          break;
-        case MigrationType.removeForeignKey:
-          parts.add('removeForeignKey(${op.foreignKeyName ?? "?"})');
-          break;
-        case MigrationType.modifyForeignKey:
-          parts.add(
-              'modifyForeignKey(${op.foreignKey?.actualName ?? op.foreignKeyName ?? "?"})');
-          break;
-        case MigrationType.promoteFieldToPrimaryKey:
-          parts.add('promoteFieldToPrimaryKey(${op.fieldName ?? "?"})');
-          break;
-      }
+      final String? detail = switch (op.type) {
+        MigrationType.addField => op.field?.name ?? op.fieldName ?? '?',
+        MigrationType.removeField ||
+        MigrationType.promoteFieldToPrimaryKey =>
+          op.fieldName ?? '?',
+        MigrationType.renameField =>
+          '${op.fieldName ?? "?"}->${op.newName ?? "?"}',
+        MigrationType.modifyField =>
+          op.fieldUpdate?.name ?? op.fieldName ?? '?',
+        MigrationType.addIndex ||
+        MigrationType.modifyIndex =>
+          op.index?.actualIndexName ?? op.indexName ?? '?',
+        MigrationType.removeIndex => op.indexName ?? '?',
+        MigrationType.renameIndex =>
+          '${op.indexName ?? "?"}->${op.newName ?? "?"}',
+        MigrationType.renameTable => op.newTableName ?? '?',
+        MigrationType.addForeignKey ||
+        MigrationType.modifyForeignKey =>
+          op.foreignKey?.actualName ?? op.foreignKeyName ?? '?',
+        MigrationType.removeForeignKey => op.foreignKeyName ?? '?',
+        MigrationType.setPrimaryKeyConfig ||
+        MigrationType.setTableTtlConfig ||
+        MigrationType.setTableCapacityConfig ||
+        MigrationType.dropTable =>
+          null,
+      };
+      parts.add(detail == null ? op.type.name : '${op.type.name}($detail)');
     }
     return '[${parts.join(", ")}]';
   }

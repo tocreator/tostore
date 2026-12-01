@@ -1613,8 +1613,10 @@ abstract final class WmbpTokenizer {
   /// Folds fullwidth ASCII (`U+FF01..U+FF5E`), fullwidth currency, curly
   /// apostrophes, hyphens, `×`→`*`, and Arabic percent sign `٪`→`%`.
   @pragma('vm:prefer-inline')
-  static int _foldSymbolOrFullwidth(int cu) {
-    if (cu <= 0x7F) return cu;
+  static int _foldSymbolOrFullwidth(int cu) =>
+      cu <= 0x7F ? cu : _foldNonAsciiSymbolOrFullwidth(cu);
+
+  static int _foldNonAsciiSymbolOrFullwidth(int cu) {
     if (cu >= 0xFF01 && cu <= 0xFF5E) return cu - 0xFEE0;
     if (cu == 0x2018 || cu == 0x2019 || cu == 0x02BC) return 0x0027; // '
     if (cu == 0x2010 || cu == 0x2011) return 0x002D; // -
@@ -1627,7 +1629,6 @@ abstract final class WmbpTokenizer {
 
   /// Characters silently ignored inside a word (soft hyphen, Arabic tashkeel /
   /// tatweel, and Latin combining diacritics when [foldDiacritics] is enabled).
-  @pragma('vm:prefer-inline')
   static bool _isIgnoredInWord(int cu, bool foldDiacritics) {
     if (cu == 0x00AD) return true; // soft hyphen
     if (cu == 0x0640 || (cu >= 0x064B && cu <= 0x065F) || cu == 0x0670) {
@@ -1639,7 +1640,6 @@ abstract final class WmbpTokenizer {
 
   /// True for non-ASCII BMP characters belonging to whitespace-delimited word
   /// scripts (not CJK/Hangul, not spaceless SEA, not punctuation/symbols).
-  @pragma('vm:prefer-inline')
   static bool _isNonAsciiWordStart(int cu, bool foldDiacritics) {
     if (cu <= 0x7F) return false;
     if (isCjk(cu) || _seaScript(cu) != 0) return false;
@@ -1724,7 +1724,6 @@ abstract final class WmbpTokenizer {
 
   /// Returns non-zero script id for spaceless Southeast Asian scripts:
   /// `1` Thai, `2` Lao, `3` Myanmar, `4` Khmer; `0` otherwise.
-  @pragma('vm:prefer-inline')
   static int _seaScript(int cu) {
     if (cu < 0x0E00) return 0;
     if (cu <= 0x0E7F) {
@@ -1757,14 +1756,12 @@ abstract final class WmbpTokenizer {
     return 0;
   }
 
-  @pragma('vm:prefer-inline')
   static bool _isSeaViramaOrCoeng(int script, int cu) {
     if (script == 3) return cu == 0x1039; // Myanmar Virama
     if (script == 4) return cu == 0x17D2; // Khmer Coeng
     return false;
   }
 
-  @pragma('vm:prefer-inline')
   static bool _isSeaAttach(int script, int cu) {
     switch (script) {
       case 1: // Thai combining vowels & tone marks
@@ -1849,7 +1846,6 @@ abstract final class WmbpTokenizer {
 
   /// True for BMP CJK ideographs, Japanese Kana, `々`, and Hangul Syllables.
   /// Excludes Katakana punctuation `゠` (U+30A0) and `・` (U+30FB).
-  @pragma('vm:prefer-inline')
   static bool isCjk(int cu) {
     return (cu >= 0x4E00 && cu <= 0x9FFF) ||
         (cu >= 0x3400 && cu <= 0x4DBF) ||
@@ -1862,7 +1858,6 @@ abstract final class WmbpTokenizer {
 
   /// True for BMP and supplementary-plane CJK ideographs (Extension B–I),
   /// Kana, and Hangul Syllables.
-  @pragma('vm:prefer-inline')
   static bool isCjkCodePoint(int cp) {
     return isCjk(cp) ||
         (cp >= 0x20000 && cp <= 0x2EBEF) ||

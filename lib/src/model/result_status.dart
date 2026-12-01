@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'result_type.dart';
@@ -459,12 +458,41 @@ class GeneralStatus extends ResultStatus {
   }
 }
 
+bool _isJsonPrimitiveOrContainer(Object? v, [int depth = 0]) {
+  if (depth >= 8) return false;
+  if (v == null || v is bool) return true;
+  if (v is String) return v.length <= 1000;
+  if (v is num) return v.isFinite;
+  if (v is TypedData) return false;
+  if (v is List) {
+    if (v.length > 100) return false;
+    for (int i = 0; i < v.length; i++) {
+      if (!_isJsonPrimitiveOrContainer(v[i], depth + 1)) return false;
+    }
+    return true;
+  }
+  if (v is Map) {
+    if (v.length > 100) return false;
+    for (final e in v.entries) {
+      if (e.key is! String ||
+          !_isJsonPrimitiveOrContainer(e.value, depth + 1)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 /// Convert a diagnostic field value into a JSON-serializable representation.
 ///
 /// Construction of [InvalidArgumentStatus] / [DbException] never calls this;
 /// it is used when serializing or logging so exotic `passedValue` types cannot
 /// cause secondary failures after the original error was thrown.
-dynamic jsonSafeDiagnosticValue(dynamic value) {
+dynamic jsonSafeDiagnosticValue(dynamic value) =>
+    _jsonSafeDiagnosticValue(value, 0);
+
+dynamic _jsonSafeDiagnosticValue(dynamic value, int depth) {
   if (value == null) return null;
   if (value is String) {
     if (value.length > 1000) {
@@ -472,36 +500,37 @@ dynamic jsonSafeDiagnosticValue(dynamic value) {
     }
     return value;
   }
-  if (value is num || value is bool) return value;
+  if (value is bool) return value;
+  if (value is num) return value.isFinite ? value : value.toString();
   if (value is TypedData) {
     return '${value.runtimeType}(${value.lengthInBytes} bytes)';
   }
+  if (depth >= 8) {
+    return '<nested ${value.runtimeType}>';
+  }
   if (value is List) {
     if (value.length > 100) {
-      final sub = value.take(100).toList();
+      final sub = value
+          .take(100)
+          .map((e) => _jsonSafeDiagnosticValue(e, depth + 1))
+          .toList();
       return [...sub, '... (truncated, total length: ${value.length})'];
     }
-    try {
-      jsonEncode(value);
-      return value;
-    } catch (_) {
-      return value.map((e) => jsonSafeDiagnosticValue(e)).toList();
-    }
+    if (_isJsonPrimitiveOrContainer(value, depth)) return value;
+    return value.map((e) => _jsonSafeDiagnosticValue(e, depth + 1)).toList();
   }
   if (value is Map) {
     if (value.length > 100) {
-      final sub = Map.fromEntries(value.entries.take(100));
-      sub['...'] = '(truncated, total size: ${value.length})';
-      return sub
-          .map((k, v) => MapEntry(k.toString(), jsonSafeDiagnosticValue(v)));
+      final out = <String, dynamic>{};
+      for (final e in value.entries.take(100)) {
+        out[e.key.toString()] = _jsonSafeDiagnosticValue(e.value, depth + 1);
+      }
+      out['...'] = '(truncated, total size: ${value.length})';
+      return out;
     }
-    try {
-      jsonEncode(value);
-      return value;
-    } catch (_) {
-      return value
-          .map((k, v) => MapEntry(k.toString(), jsonSafeDiagnosticValue(v)));
-    }
+    if (_isJsonPrimitiveOrContainer(value, depth)) return value;
+    return value.map((k, v) =>
+        MapEntry(k.toString(), _jsonSafeDiagnosticValue(v, depth + 1)));
   }
   try {
     final str = value.toString();

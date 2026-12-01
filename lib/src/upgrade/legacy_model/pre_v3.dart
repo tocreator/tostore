@@ -117,7 +117,7 @@ final class LegacyConfigBootstrap {
       }
       await dataStore.storage.writeAsString(
         jsonPath,
-        jsonEncode(<String, dynamic>{'version': version}),
+        '{"version":$version}',
         flush: true,
       );
       return true;

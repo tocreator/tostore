@@ -31,6 +31,10 @@ import 'migration_format_migration.dart';
 import 'transaction_log_migration.dart';
 import 'weight_format_migration.dart';
 
+Object? _v3JsonFallback(Object? object) => object?.toString();
+
+const JsonEncoder _v3JsonEncoder = JsonEncoder(_v3JsonFallback);
+
 /// Version 3 upgrade:
 /// - Bootstraps `_system_table_meta` + internal KV + `_system_fk_references` +
 ///   `_system_key_migration`; migrates 3.1.2 schema partitions (user + existing
@@ -677,8 +681,8 @@ class V3Upgrade {
           'referenced_table': fk.referencedTable,
           'referencing_table': meta.tableName.value,
           'fk_name': fk.actualName,
-          'fk_fields': jsonEncode(fk.fields),
-          'ref_fields': jsonEncode(fk.referencedFields),
+          'fk_fields': _v3JsonEncoder.convert(fk.fields),
+          'ref_fields': _v3JsonEncoder.convert(fk.referencedFields),
           'on_delete': fk.onDelete.toString().split('.').last,
           'on_update': fk.onUpdate.toString().split('.').last,
           'enabled': fk.enabled,
@@ -777,7 +781,7 @@ class V3Upgrade {
         try {
           await _dataStore.storage.writeAsString(
             walMetaPath,
-            jsonEncode(updated.toJson()),
+            _v3JsonEncoder.convert(updated.toJson()),
             flush: true,
           );
           Logger.info(

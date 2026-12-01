@@ -17,7 +17,6 @@ environment:
 
 dependencies:
   path: ^1.9.1
-  archive: ^4.0.9
   web: ^1.1.1
   ffi: ^2.1.3
 

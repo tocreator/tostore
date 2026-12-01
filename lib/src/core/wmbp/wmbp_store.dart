@@ -100,6 +100,11 @@ abstract class WmbpPageVolume {
   ) =>
       null;
 
+  /// Whether [writeAtSync] can durably stage/persist a page without async I/O.
+  /// Volumes whose [writeAtSync] is a no-op or temporarily inactive must return
+  /// false so callers fall back to [writeAt].
+  bool get supportsSyncWrite => false;
+
   void writeAtSync(
     String category,
     int partitionNo,
@@ -202,6 +207,9 @@ class WmbpMemoryVolume implements WmbpPageVolume {
     }
     return Uint8List.fromList(file.sublist(offset, offset + length));
   }
+
+  @override
+  bool get supportsSyncWrite => beforeWrite == null;
 
   @override
   void writeAtSync(
@@ -3934,22 +3942,20 @@ class WmbpSealedView {
   /// with a prior dir ptr are copied by reference (sealed history = read-only).
   /// When null, every macro present in [windows] is rewritten (and prior macros
   /// not in [windows] are dropped -used by compact/GC full rebuilds).
-  Future<
-      ({
-        Uint8List bytes,
-        List<int> windowIds,
-        Uint8List macroMax,
-        Uint32List dirPages,
-        Uint32List dirOffsets,
-        Uint32List dirLengths,
-      })> _encodeTermHead(
-    int termId,
-    int df,
-    List<WmbpChampionPosting> champion,
+  ({
+    List<int> ids,
+    Map<int, List<int>> byMacro,
+    int priorCount,
+    int macroCount,
+    Uint8List macroMax,
+    Uint32List dirPages,
+    Uint32List dirOffsets,
+    Uint32List dirLengths,
+  }) _prepareTermHeadLayout(
     Map<int, ({int page, int offset, int length, int maxImpact})> windows, {
     _TermHead? prior,
     Set<int>? dirtyMacros,
-  }) async {
+  }) {
     final ids = windows.length == 1
         ? <int>[windows.keys.first]
         : (windows.keys.toList()..sort());
@@ -3964,9 +3970,7 @@ class WmbpSealedView {
     for (final m in byMacro.keys) {
       if (m > maxMacroId) maxMacroId = m;
     }
-    if (dirtyMacros == null) {
-      // Full rebuild from [windows] only.
-    } else if (prior != null) {
+    if (dirtyMacros != null && prior != null) {
       for (int m = 0; m < priorCount; m++) {
         if (prior.macroDirLengths[m] > 0 && m > maxMacroId) {
           maxMacroId = m;
@@ -3977,63 +3981,36 @@ class WmbpSealedView {
       }
     }
     final int macroCount = maxMacroId < 0 ? 0 : maxMacroId + 1;
-    final macroMax = Uint8List(macroCount);
-    final dirPages = Uint32List(macroCount);
-    final dirOffsets = Uint32List(macroCount);
-    final dirLengths = Uint32List(macroCount);
+    return (
+      ids: ids,
+      byMacro: byMacro,
+      priorCount: priorCount,
+      macroCount: macroCount,
+      macroMax: Uint8List(macroCount),
+      dirPages: Uint32List(macroCount),
+      dirOffsets: Uint32List(macroCount),
+      dirLengths: Uint32List(macroCount),
+    );
+  }
 
-    for (int m = 0; m < macroCount; m++) {
-      final winList = byMacro[m];
-      final bool dirty =
-          dirtyMacros == null ? winList != null : dirtyMacros.contains(m);
-
-      if (dirty) {
-        if (winList == null || winList.isEmpty) {
-          // Macro emptied by compact - drop dir ptr.
-          continue;
-        }
-        var maxQ = 0;
-        for (final w in winList) {
-          final int q = windows[w]!.maxImpact;
-          if (q > maxQ) maxQ = q;
-        }
-        macroMax[m] = maxQ;
-        final chunk = _encodeMacroChunk(winList, windows);
-        final int reusePage =
-            (prior != null && m < priorCount) ? prior.macroDirPages[m] : -1;
-        final int reuseOff =
-            (prior != null && m < priorCount) ? prior.macroDirOffsets[m] : 0;
-        final int reuseLen =
-            (prior != null && m < priorCount) ? prior.macroDirLengths[m] : 0;
-        final placedFast = _tryPlacePostSync(
-          15,
-          chunk,
-          reusePage: reusePage,
-          reuseOffset: reuseOff,
-          reuseLength: reuseLen,
-        );
-        final placed = placedFast ??
-            await _placePost(
-              15,
-              chunk,
-              reusePage: reusePage,
-              reuseOffset: reuseOff,
-              reuseLength: reuseLen,
-            );
-        dirPages[m] = placed.page;
-        dirOffsets[m] = placed.offset;
-        dirLengths[m] = placed.length;
-      } else if (prior != null &&
-          m < priorCount &&
-          prior.macroDirLengths[m] > 0) {
-        // Sealed / untouched macro - reuse prior chunk pointer.
-        macroMax[m] = prior.macroMaxImpacts[m];
-        dirPages[m] = prior.macroDirPages[m];
-        dirOffsets[m] = prior.macroDirOffsets[m];
-        dirLengths[m] = prior.macroDirLengths[m];
-      }
-    }
-
+  static ({
+    Uint8List bytes,
+    List<int> windowIds,
+    Uint8List macroMax,
+    Uint32List dirPages,
+    Uint32List dirOffsets,
+    Uint32List dirLengths,
+  }) _packTermHeadRoot(
+    int termId,
+    int df,
+    List<WmbpChampionPosting> champion,
+    List<int> ids,
+    int macroCount,
+    Uint8List macroMax,
+    Uint32List dirPages,
+    Uint32List dirOffsets,
+    Uint32List dirLengths,
+  ) {
     // Root: 18B core + champions + macroCount + max[] + ptrs
     final int rootLen =
         18 + champion.length * 9 + 4 + macroCount + macroCount * 12;
@@ -4071,6 +4048,107 @@ class WmbpSealedView {
     );
   }
 
+  static void _copyPriorMacro(
+    int m,
+    _TermHead prior,
+    Uint8List macroMax,
+    Uint32List dirPages,
+    Uint32List dirOffsets,
+    Uint32List dirLengths,
+  ) {
+    macroMax[m] = prior.macroMaxImpacts[m];
+    dirPages[m] = prior.macroDirPages[m];
+    dirOffsets[m] = prior.macroDirOffsets[m];
+    dirLengths[m] = prior.macroDirLengths[m];
+  }
+
+  static ({int maxQ, Uint8List chunk}) _prepareDirtyMacroChunk(
+    List<int> winList,
+    Map<int, ({int page, int offset, int length, int maxImpact})> windows,
+  ) {
+    var maxQ = 0;
+    for (final w in winList) {
+      final int q = windows[w]!.maxImpact;
+      if (q > maxQ) maxQ = q;
+    }
+    return (maxQ: maxQ, chunk: _encodeMacroChunk(winList, windows));
+  }
+
+  Future<
+      ({
+        Uint8List bytes,
+        List<int> windowIds,
+        Uint8List macroMax,
+        Uint32List dirPages,
+        Uint32List dirOffsets,
+        Uint32List dirLengths,
+      })> _encodeTermHead(
+    int termId,
+    int df,
+    List<WmbpChampionPosting> champion,
+    Map<int, ({int page, int offset, int length, int maxImpact})> windows, {
+    _TermHead? prior,
+    Set<int>? dirtyMacros,
+  }) async {
+    final layout = _prepareTermHeadLayout(
+      windows,
+      prior: prior,
+      dirtyMacros: dirtyMacros,
+    );
+    for (int m = 0; m < layout.macroCount; m++) {
+      final winList = layout.byMacro[m];
+      final bool dirty =
+          dirtyMacros == null ? winList != null : dirtyMacros.contains(m);
+      if (dirty) {
+        if (winList == null || winList.isEmpty) continue;
+        final built = _prepareDirtyMacroChunk(winList, windows);
+        layout.macroMax[m] = built.maxQ;
+        final int reusePage = (prior != null && m < layout.priorCount)
+            ? prior.macroDirPages[m]
+            : -1;
+        final int reuseOff = (prior != null && m < layout.priorCount)
+            ? prior.macroDirOffsets[m]
+            : 0;
+        final int reuseLen = (prior != null && m < layout.priorCount)
+            ? prior.macroDirLengths[m]
+            : 0;
+        final placed = _tryPlacePostSync(
+              15,
+              built.chunk,
+              reusePage: reusePage,
+              reuseOffset: reuseOff,
+              reuseLength: reuseLen,
+            ) ??
+            await _placePost(
+              15,
+              built.chunk,
+              reusePage: reusePage,
+              reuseOffset: reuseOff,
+              reuseLength: reuseLen,
+            );
+        layout.dirPages[m] = placed.page;
+        layout.dirOffsets[m] = placed.offset;
+        layout.dirLengths[m] = placed.length;
+      } else if (prior != null &&
+          m < layout.priorCount &&
+          prior.macroDirLengths[m] > 0) {
+        _copyPriorMacro(m, prior, layout.macroMax, layout.dirPages,
+            layout.dirOffsets, layout.dirLengths);
+      }
+    }
+    return _packTermHeadRoot(
+      termId,
+      df,
+      champion,
+      layout.ids,
+      layout.macroCount,
+      layout.macroMax,
+      layout.dirPages,
+      layout.dirOffsets,
+      layout.dirLengths,
+    );
+  }
+
   /// Synchronous variant of [_encodeTermHead] when all chunks and head fit in memory/staged tail.
   /// Returns null if any chunk requires asynchronous disk read/allocation.
   ({
@@ -4088,119 +4166,56 @@ class WmbpSealedView {
     _TermHead? prior,
     Set<int>? dirtyMacros,
   }) {
-    final ids = windows.length == 1
-        ? <int>[windows.keys.first]
-        : (windows.keys.toList()..sort());
-    final byMacro = <int, List<int>>{};
-    for (final id in ids) {
-      final int m = WmbpConstants.macroIdOfWindow(id);
-      byMacro.putIfAbsent(m, () => <int>[]).add(id);
-    }
-
-    final int priorCount = prior?.macroCount ?? 0;
-    var maxMacroId = -1;
-    for (final m in byMacro.keys) {
-      if (m > maxMacroId) maxMacroId = m;
-    }
-    if (dirtyMacros == null) {
-      // Full rebuild from [windows] only.
-    } else if (prior != null) {
-      for (int m = 0; m < priorCount; m++) {
-        if (prior.macroDirLengths[m] > 0 && m > maxMacroId) {
-          maxMacroId = m;
-        }
-      }
-      for (final m in dirtyMacros) {
-        if (m > maxMacroId) maxMacroId = m;
-      }
-    }
-    final int macroCount = maxMacroId < 0 ? 0 : maxMacroId + 1;
-    final macroMax = Uint8List(macroCount);
-    final dirPages = Uint32List(macroCount);
-    final dirOffsets = Uint32List(macroCount);
-    final dirLengths = Uint32List(macroCount);
-
-    for (int m = 0; m < macroCount; m++) {
-      final winList = byMacro[m];
+    final layout = _prepareTermHeadLayout(
+      windows,
+      prior: prior,
+      dirtyMacros: dirtyMacros,
+    );
+    for (int m = 0; m < layout.macroCount; m++) {
+      final winList = layout.byMacro[m];
       final bool dirty =
           dirtyMacros == null ? winList != null : dirtyMacros.contains(m);
-
       if (dirty) {
-        if (winList == null || winList.isEmpty) {
-          // Macro emptied by compact - drop dir ptr.
-          continue;
-        }
-        var maxQ = 0;
-        for (final w in winList) {
-          final int q = windows[w]!.maxImpact;
-          if (q > maxQ) maxQ = q;
-        }
-        macroMax[m] = maxQ;
-        final chunk = _encodeMacroChunk(winList, windows);
-        final int reusePage =
-            (prior != null && m < priorCount) ? prior.macroDirPages[m] : -1;
-        final int reuseOff =
-            (prior != null && m < priorCount) ? prior.macroDirOffsets[m] : 0;
-        final int reuseLen =
-            (prior != null && m < priorCount) ? prior.macroDirLengths[m] : 0;
+        if (winList == null || winList.isEmpty) continue;
+        final built = _prepareDirtyMacroChunk(winList, windows);
+        layout.macroMax[m] = built.maxQ;
+        final int reusePage = (prior != null && m < layout.priorCount)
+            ? prior.macroDirPages[m]
+            : -1;
+        final int reuseOff = (prior != null && m < layout.priorCount)
+            ? prior.macroDirOffsets[m]
+            : 0;
+        final int reuseLen = (prior != null && m < layout.priorCount)
+            ? prior.macroDirLengths[m]
+            : 0;
         final placed = _tryPlacePostSync(
           15,
-          chunk,
+          built.chunk,
           reusePage: reusePage,
           reuseOffset: reuseOff,
           reuseLength: reuseLen,
         );
-        if (placed == null) {
-          return null;
-        }
-        dirPages[m] = placed.page;
-        dirOffsets[m] = placed.offset;
-        dirLengths[m] = placed.length;
+        if (placed == null) return null;
+        layout.dirPages[m] = placed.page;
+        layout.dirOffsets[m] = placed.offset;
+        layout.dirLengths[m] = placed.length;
       } else if (prior != null &&
-          m < priorCount &&
+          m < layout.priorCount &&
           prior.macroDirLengths[m] > 0) {
-        // Sealed / untouched macro - reuse prior chunk pointer.
-        macroMax[m] = prior.macroMaxImpacts[m];
-        dirPages[m] = prior.macroDirPages[m];
-        dirOffsets[m] = prior.macroDirOffsets[m];
-        dirLengths[m] = prior.macroDirLengths[m];
+        _copyPriorMacro(m, prior, layout.macroMax, layout.dirPages,
+            layout.dirOffsets, layout.dirLengths);
       }
     }
-
-    // Root: 18B core + champions + macroCount + max[] + ptrs
-    final int rootLen =
-        18 + champion.length * 9 + 4 + macroCount + macroCount * 12;
-    final out = Uint8List(rootLen);
-    final data = ByteData.sublistView(out);
-    data.setUint32(0, termId, Endian.little);
-    data.setUint32(4, PlatformByteData.lo32(df), Endian.little);
-    data.setUint32(8, PlatformByteData.hi32(df), Endian.little);
-    data.setUint16(12, champion.length, Endian.little);
-    data.setUint32(14, macroCount, Endian.little);
-    var at = 18;
-    for (final posting in champion) {
-      data.setUint32(at, PlatformByteData.lo32(posting.docId), Endian.little);
-      data.setUint32(
-          at + 4, PlatformByteData.hi32(posting.docId), Endian.little);
-      out[at + 8] = posting.q8;
-      at += 9;
-    }
-    for (int i = 0; i < macroCount; i++) {
-      out[at++] = macroMax[i];
-    }
-    for (int i = 0; i < macroCount; i++) {
-      data.setUint32(at, dirPages[i], Endian.little);
-      data.setUint32(at + 4, dirOffsets[i], Endian.little);
-      data.setUint32(at + 8, dirLengths[i], Endian.little);
-      at += 12;
-    }
-    return (
-      bytes: out,
-      windowIds: ids,
-      macroMax: macroMax,
-      dirPages: dirPages,
-      dirOffsets: dirOffsets,
-      dirLengths: dirLengths,
+    return _packTermHeadRoot(
+      termId,
+      df,
+      champion,
+      layout.ids,
+      layout.macroCount,
+      layout.macroMax,
+      layout.dirPages,
+      layout.dirOffsets,
+      layout.dirLengths,
     );
   }
 
@@ -5079,6 +5094,7 @@ class WmbpSealedView {
     int offset,
     Uint8List bytes,
   ) {
+    if (!volume.supportsSyncWrite) return false;
     final int cap = payloadCapacity;
     var preCursor = offset;
     while (preCursor < offset + bytes.length) {
@@ -5188,6 +5204,7 @@ class WmbpSealedView {
     // In-place extend when the prior body occupies the post-tail tip
     // (common OPEN_RAW small-batch append path).
     final int cap = payloadCapacity;
+    if (bytes.length > cap) return null;
     if (reusePage >= 0 &&
         reusePage == _postTailPage &&
         _postTailImage != null &&
@@ -5203,7 +5220,9 @@ class WmbpSealedView {
       _postTailDirty = true;
       return (page: reusePage, offset: reuseOffset, length: bytes.length);
     }
-    if (_postTailPage >= 0 && _postTailImage == null) {
+    if (_postTailPage >= 0 &&
+        _postTailImage == null &&
+        _postTailUsed + bytes.length <= cap) {
       final existing = _readGlobalSync('post', _postTailPage);
       if (existing != null) {
         final image = Uint8List(WmbpConstants.storePageSize);
@@ -5215,107 +5234,7 @@ class WmbpSealedView {
     }
     if (_postTailPage >= 0 &&
         _postTailImage != null &&
-        bytes.length <= cap &&
         _postTailUsed + bytes.length <= cap) {
-      final int offset = _postTailUsed;
-      final int dest = WmbpConstants.pageHeaderSize + offset;
-      _postTailImage!.setRange(dest, dest + bytes.length, bytes);
-      final int end = offset + bytes.length;
-      final data = ByteData.sublistView(_postTailImage!);
-      final int prevLen = data.getUint32(12, Endian.little);
-      data.setUint32(0, WmbpPageCodecMagic.magic, Endian.little);
-      data.setUint16(4, 1, Endian.little);
-      data.setUint8(6, kind);
-      data.setUint8(7, 0);
-      data.setUint32(8, _postTailPage, Endian.little);
-      data.setUint32(12, end > prevLen ? end : prevLen, Endian.little);
-      _postTailUsed += bytes.length;
-      _postTailDirty = true;
-      return (page: _postTailPage, offset: offset, length: bytes.length);
-    }
-    if (bytes.length <= cap) {
-      if (_postTailDirty && _postTailImage != null && _postTailPage >= 0) {
-        _writeRawSync('post', _postTailPage, _postTailImage!, stable: true);
-        _postTailDirty = false;
-      }
-      final int page = _allocPost(1);
-      final image = Uint8List(WmbpConstants.storePageSize);
-      final int dest = WmbpConstants.pageHeaderSize;
-      image.setRange(dest, dest + bytes.length, bytes);
-      final data = ByteData.sublistView(image);
-      data.setUint32(0, WmbpPageCodecMagic.magic, Endian.little);
-      data.setUint16(4, 1, Endian.little);
-      data.setUint8(6, kind);
-      data.setUint8(7, 0);
-      data.setUint32(8, page, Endian.little);
-      data.setUint32(12, bytes.length, Endian.little);
-      _postTailPage = page;
-      _postTailUsed = bytes.length;
-      _postTailImage = image;
-      _postTailDirty = true;
-      return (page: page, offset: 0, length: bytes.length);
-    }
-    return null;
-  }
-
-  /// Packs a posting blob into the open post page, or rewrites it in place
-  /// when the previous slot is large enough.
-  Future<({int page, int offset, int length})> _placePost(
-    int kind,
-    Uint8List bytes, {
-    int reusePage = -1,
-    int reuseOffset = 0,
-    int reuseLength = 0,
-  }) async {
-    if (bytes.isEmpty) return (page: 0, offset: 0, length: 0);
-    if (reusePage >= 0 && bytes.length <= reuseLength) {
-      if (reusePage == _postTailPage && _postTailImage != null) {
-        _writePostReuseInto(
-          _postTailImage!,
-          reuseOffset: reuseOffset,
-          reuseLength: reuseLength,
-          bytes: bytes,
-        );
-        _postTailDirty = true;
-        return (page: reusePage, offset: reuseOffset, length: bytes.length);
-      }
-      await _overlayPost(
-        kind,
-        reusePage,
-        reuseOffset,
-        _paddedPostReuseBytes(bytes, reuseLength),
-      );
-      return (page: reusePage, offset: reuseOffset, length: bytes.length);
-    }
-    final int cap = payloadCapacity;
-    if (reusePage >= 0 &&
-        reusePage == _postTailPage &&
-        _postTailImage != null &&
-        reuseOffset + reuseLength == _postTailUsed &&
-        reuseOffset + bytes.length <= cap) {
-      final int dest = WmbpConstants.pageHeaderSize + reuseOffset;
-      _postTailImage!.setRange(dest, dest + bytes.length, bytes);
-      final data = ByteData.sublistView(_postTailImage!);
-      final int end = reuseOffset + bytes.length;
-      final int prevLen = data.getUint32(12, Endian.little);
-      data.setUint32(12, end > prevLen ? end : prevLen, Endian.little);
-      _postTailUsed = end;
-      _postTailDirty = true;
-      return (page: reusePage, offset: reuseOffset, length: bytes.length);
-    }
-    if (_postTailPage >= 0 &&
-        bytes.length <= cap &&
-        _postTailUsed + bytes.length <= cap) {
-      if (_postTailImage == null) {
-        final existing = await _readGlobal('post', _postTailPage);
-        final image = Uint8List(WmbpConstants.storePageSize);
-        if (existing != null) {
-          final int n =
-              existing.length < image.length ? existing.length : image.length;
-          image.setRange(0, n, existing);
-        }
-        _postTailImage = image;
-      }
       final int offset = _postTailUsed;
       final int dest = WmbpConstants.pageHeaderSize + offset;
       _postTailImage!.setRange(dest, dest + bytes.length, bytes);
@@ -5333,27 +5252,87 @@ class WmbpSealedView {
       return (page: _postTailPage, offset: offset, length: bytes.length);
     }
     if (_postTailDirty && _postTailImage != null && _postTailPage >= 0) {
-      await _writeRaw('post', _postTailPage, _postTailImage!, stable: true);
+      if (!volume.supportsSyncWrite) return null;
+      _writeRawSync('post', _postTailPage, _postTailImage!, stable: true);
       _postTailDirty = false;
     }
-    if (bytes.length <= cap) {
-      final int page = _allocPost(1);
+    final int page = _allocPost(1);
+    final image = Uint8List(WmbpConstants.storePageSize);
+    final int dest = WmbpConstants.pageHeaderSize;
+    image.setRange(dest, dest + bytes.length, bytes);
+    final data = ByteData.sublistView(image);
+    data.setUint32(0, WmbpPageCodecMagic.magic, Endian.little);
+    data.setUint16(4, 1, Endian.little);
+    data.setUint8(6, kind);
+    data.setUint8(7, 0);
+    data.setUint32(8, page, Endian.little);
+    data.setUint32(12, bytes.length, Endian.little);
+    _postTailPage = page;
+    _postTailUsed = bytes.length;
+    _postTailImage = image;
+    _postTailDirty = true;
+    return (page: page, offset: 0, length: bytes.length);
+  }
+
+  /// Packs a posting blob into the open post page, or rewrites it in place
+  /// when the previous slot is large enough.
+  Future<({int page, int offset, int length})> _placePost(
+    int kind,
+    Uint8List bytes, {
+    int reusePage = -1,
+    int reuseOffset = 0,
+    int reuseLength = 0,
+  }) async {
+    if (bytes.isEmpty) return (page: 0, offset: 0, length: 0);
+    final int cap = payloadCapacity;
+    final bool canReuse = reusePage >= 0 && bytes.length <= reuseLength;
+    final bool canExtendTail = !canReuse &&
+        reusePage >= 0 &&
+        reusePage == _postTailPage &&
+        _postTailImage != null &&
+        reuseOffset + reuseLength == _postTailUsed &&
+        reuseOffset + bytes.length <= cap;
+    if (!canReuse &&
+        !canExtendTail &&
+        _postTailPage >= 0 &&
+        _postTailImage == null &&
+        bytes.length <= cap &&
+        _postTailUsed + bytes.length <= cap) {
+      final existing = await _readGlobal('post', _postTailPage);
       final image = Uint8List(WmbpConstants.storePageSize);
-      final int dest = WmbpConstants.pageHeaderSize;
-      image.setRange(dest, dest + bytes.length, bytes);
-      final data = ByteData.sublistView(image);
-      data.setUint32(0, WmbpPageCodecMagic.magic, Endian.little);
-      data.setUint16(4, 1, Endian.little);
-      data.setUint8(6, kind);
-      data.setUint8(7, 0);
-      data.setUint32(8, page, Endian.little);
-      data.setUint32(12, bytes.length, Endian.little);
-      _postTailPage = page;
-      _postTailUsed = bytes.length;
+      if (existing != null) {
+        final int n =
+            existing.length < image.length ? existing.length : image.length;
+        image.setRange(0, n, existing);
+      }
       _postTailImage = image;
-      _postTailDirty = true;
-      return (page: page, offset: 0, length: bytes.length);
     }
+    if (!canReuse &&
+        !canExtendTail &&
+        bytes.length <= cap &&
+        !(_postTailPage >= 0 &&
+            _postTailImage != null &&
+            _postTailUsed + bytes.length <= cap)) {
+      await _flushPostTail();
+    }
+    final fast = _tryPlacePostSync(
+      kind,
+      bytes,
+      reusePage: reusePage,
+      reuseOffset: reuseOffset,
+      reuseLength: reuseLength,
+    );
+    if (fast != null) return fast;
+    if (canReuse) {
+      await _overlayPost(
+        kind,
+        reusePage,
+        reuseOffset,
+        _paddedPostReuseBytes(bytes, reuseLength),
+      );
+      return (page: reusePage, offset: reuseOffset, length: bytes.length);
+    }
+    await _flushPostTail();
     final int pages = _pagesFor(bytes.length);
     final int page = _allocPost(pages);
     await _overlayPost(kind, page, 0, bytes);

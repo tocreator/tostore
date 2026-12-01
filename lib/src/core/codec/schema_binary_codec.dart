@@ -1014,6 +1014,13 @@ abstract final class SchemaBinaryCodec {
           break;
       }
     }
+    if (nextSlotId == 0 && slots.isNotEmpty) {
+      int maxId = -1;
+      for (final s in slots) {
+        if (s.slotId > maxId) maxId = s.slotId;
+      }
+      nextSlotId = maxId + 1;
+    }
     return FieldStorageLayout(
       version: version,
       nextSlotId: nextSlotId,

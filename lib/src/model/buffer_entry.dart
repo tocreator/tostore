@@ -48,36 +48,6 @@ class BufferEntry {
       schemaVersion: schemaVersion ?? this.schemaVersion,
     );
   }
-
-  Map<String, dynamic> toJson() {
-    return {
-      'operation': operation.index,
-      'data': data,
-      'timestamp': timestamp.toIso8601String(),
-      if (walPointer != null) 'walPointer': walPointer!.toJson(),
-      if (transactionId != null) 'transactionId': transactionId,
-      if (oldValues != null) 'oldValues': oldValues,
-      'schemaVersion': schemaVersion,
-    };
-  }
-
-  factory BufferEntry.fromJson(Map<String, dynamic> json) {
-    return BufferEntry(
-      operation: BufferOperationType.values[json['operation']],
-      data: json['data'],
-      timestamp: DateTime.parse(json['timestamp'] as String),
-      walPointer: json['walPointer'] != null
-          ? WalPointer.fromJson(json['walPointer'])
-          : null,
-      transactionId: json.containsKey('transactionId')
-          ? json['transactionId'] as String?
-          : null,
-      oldValues: json.containsKey('oldValues')
-          ? (json['oldValues'] as Map?)?.cast<String, dynamic>()
-          : null,
-      schemaVersion: json['schemaVersion'] as String? ?? '',
-    );
-  }
 }
 
 enum BufferOperationType {
