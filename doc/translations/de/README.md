@@ -704,6 +704,9 @@ ToStore ermöglicht die flexible Steuerung der Selbstheilungswiederherstellungss
 | **`RecoveryDurability.durable`** | **Vor der Antwort stromausfallsicher** | Vor der Rückgabe auf den physischen Speicher erzwungen. Vollständige Selbstheilung auch bei plötzlichen Stromausfällen oder Kernel-Panics. Ideal für Finanztransaktionen und kritische Audits. |
 | **`RecoveryDurability.async`** | **Maximaler Durchsatz (asynchrones Speichern)** | Wird in den Speicher eingereiht und gibt sofort die Antwort zurück; nach der Rückgabe besteht bei kleinen Datenmengen meist nur ein **extrem kurzes Datenverlustfenster von wenigen Millisekunden**. Ideal für Massenprotokolle und Metriken. |
 
+> [!NOTE]
+> Reguläre Schreibvorgänge besitzen vor der Rückgabe bereits eine Wiederherstellungsgarantie (Standard: `RecoveryDurability.standard`), und die Engine verwaltet das Flushen bei größeren Schemaänderungen, `backup()` und `close()` automatisch. Rufen Sie `db.flush()` nach normalen Insert-/Update-/Delete- oder KV-Schreibvorgängen **nicht** manuell auf; nutzen Sie für Stromausfallsicherheit pro Schreibvorgang `durability: RecoveryDurability.durable`.
+
 #### 1. Globale Standardkonfiguration
 Konfigurieren Sie die Standardwiederherstellungsstufe der Instanz in `DataStoreConfig`:
 ```dart
@@ -1673,7 +1676,7 @@ Die folgenden APIs decken die Datenbankverwaltung, Diagnose und Wartung für die
   - `instancePath`: Lokalisieren Sie das physische Speicherverzeichnis genau
   - `getVersion()` / `setVersion(version)`: geschäftsdefinierte Versionskontrolle für Migrationsentscheidungen auf Anwendungsebene (nicht die Engine-Version)
 - **Wartung**
-  - `flush(mode: FlushMode.full)`: erzwingt das Schreiben ausstehender Daten in den Speicher. Modi: `recovery` (schnellste; Wiederherstellungsprotokoll nur in OS-Puffer; übersteht App-Absturz, nicht Stromausfall), `recoveryDurable` (Wiederherstellungsprotokoll auf stabilen Speicher; zielt auf Überstehen von Stromausfällen), `full` (Standard; Wiederherstellungsprotokoll + Tabellen- und Indexdaten auf stabilen Speicher).
+  - `flush(mode: FlushMode.full)`: schreibt ausstehende Änderungen explizit in den Speicher (**nach regulären Schreibvorgängen nicht erforderlich** – unter dem Standard `RecoveryDurability.standard` sind Schreibvorgänge bereits vor der Rückgabe abgesichert, und größere Schemaänderungen, `backup()` sowie `close()` flushen automatisch; nur in seltenen Fällen nötig, z. B. nach einem Batch mit `RecoveryDurability.async`). Modi: `recovery` (am schnellsten; absturzsichere Wiederherstellung, kein Schutz vor Stromausfall), `recoveryDurable` (stromausfallsichere Wiederherstellung), `full` (Standard, am teuersten; vollständige Persistierung aller ausstehenden Tabellen- und Indexdaten).
   - `deleteDatabase()`: alle physischen Dateien und Metadaten für die aktuelle Instanz entfernen; mit Vorsicht verwenden
 - **Diagnose**
   - `db.status.memory()`: Überprüfen Sie die Cache-Trefferquoten, die Indexseitennutzung und die gesamte Heap-Zuordnung
@@ -1695,7 +1698,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// Nur in seltenen Fällen nötig (z. B. nach einem Batch mit RecoveryDurability.async)
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

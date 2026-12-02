@@ -37,6 +37,9 @@ Common mistakes when generating ToStore client code. Prefer the ✅ form.
 - ❌ `batchUpsert` on tables without unique constraints
 - ✅ Ensure unique indexes / PK strategy supports upsert
 
+- ❌ Calling `await db.flush()` after routine `insert` / `update` / `delete` / KV writes (high overhead and unnecessary)
+- ✅ Rely on default `RecoveryDurability.standard` (already crash-safe before returning) or pass `durability: RecoveryDurability.durable` for power-loss safety; reserve `flush()` for rare barriers such as after `RecoveryDurability.async` batches
+
 ## KV
 
 - ❌ Passing both `ttl` and `expiresAt`

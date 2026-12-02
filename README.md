@@ -706,6 +706,9 @@ ToStore allows you to control the self-healing recovery guarantee level before w
 | **`RecoveryDurability.durable`** | **Power-loss safe before response** | Forced to physical storage before returning. Guarantees full self-healing recovery even under sudden power cuts or OS panics. Ideal for financial transactions and core audits. |
 | **`RecoveryDurability.async`** | **Maximum throughput (async persist)** | Enqueued in memory and returns response immediately; after returning, on small writes, there is typically a brief few-millisecond window before reaching persistent storage. Ideal for high-frequency logs and metrics. |
 
+> [!NOTE]
+> Routine writes already carry recovery guarantees before returning (default: `RecoveryDurability.standard`), and the engine automatically manages flushing for major schema changes, `backup()`, and `close()`. Do **not** call `db.flush()` after normal insert/update/delete or KV writes; if you need power-loss safety for a write, use `durability: RecoveryDurability.durable`.
+
 #### 1. Global Default Configuration
 Configure the instance default recovery level in `DataStoreConfig`:
 ```dart
@@ -1674,7 +1677,7 @@ The following APIs cover database administration, diagnostics, and maintenance f
   - `instancePath`: locate the physical storage directory precisely
   - `getVersion()` / `setVersion(version)`: business-defined version control for application-level migration decisions (not the engine version)
 - **Maintenance**
-  - `flush(mode: FlushMode.full)`: force pending writes to storage. Modes: `recovery` (fastest, recovery log to OS buffers; survives app crash, not power loss), `recoveryDurable` (recovery log to physical storage; survives power loss), `full` (default; recovery log + all data to physical storage).
+  - `flush(mode: FlushMode.full)`: explicitly flush pending writes (**not needed after routine writes**—writes already carry recovery guarantees under default `RecoveryDurability.standard`, and the engine manages flushing automatically for major schema changes, `backup()`, and `close()`; use only in rare cases such as after a batch of `RecoveryDurability.async` writes). Modes: `recovery` (fastest; crash-safe recovery, not power-loss safe), `recoveryDurable` (power-loss safe recovery), `full` (default, most expensive; persists all pending table and index data to physical storage).
   - `deleteDatabase()`: remove all physical files and metadata for the current instance; use with care
 - **Diagnostics**
   - `db.status.memory()`: inspect cache hit ratios, index-page usage, and overall heap allocation
@@ -1696,7 +1699,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// Only needed in rare cases (e.g. establishing a recovery barrier after a batch of RecoveryDurability.async writes)
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

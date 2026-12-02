@@ -703,6 +703,9 @@ O ToStore permite controlar com flexibilidade o nível de autorrecuperação no 
 | **`RecoveryDurability.durable`** | **À prova de corte de energia antes de responder** | Persistência física forçada no armazenamento antes de retornar. Garante recuperação autorrecuperável completa mesmo em caso de queda de energia repentina ou kernel panic. Ideal para transações financeiras e auditorias críticas. |
 | **`RecoveryDurability.async`** | **Rendimento máximo (salvamento assíncrono)** | Enfileira em memória e retorna imediatamente; após o retorno, para pequenos volumes de dados geralmente existe apenas uma janela de perda **extremamente breve de poucos milissegundos**. Ideal para logs massivos e métricas. |
 
+> [!NOTE]
+> Gravações rotineiras já possuem garantia de recuperação antes de retornar (padrão: `RecoveryDurability.standard`), e o mecanismo gerencia automaticamente o flush em grandes alterações de esquema, `backup()` e `close()`. **Não** chame `db.flush()` após operações normais de insert/update/delete ou KV; se precisar de proteção contra queda de energia em uma gravação, use `durability: RecoveryDurability.durable`.
+
 #### 1. Configuração global padrão
 Configure o nível de recuperação padrão para toda a instância em `DataStoreConfig`:
 ```dart
@@ -1673,7 +1676,7 @@ As APIs a seguir cobrem administração de banco de dados, diagnóstico e manute
   - `instancePath`: localize o diretório de armazenamento físico com precisão
   - `getVersion()` / `setVersion(version)`: controle de versão definido pelo negócio para decisões de migração em nível de aplicativo (não a versão do mecanismo)
 - **Manutenção**
-  - `flush(mode: FlushMode.full)`: força gravações pendentes no armazenamento. Modos: `recovery` (mais rápido; log de recuperação apenas para buffers do SO; sobrevive a crash do app, não a perda de energia), `recoveryDurable` (log de recuperação para armazenamento estável; visa sobreviver a perda de energia), `full` (padrão; log de recuperação + dados de tabela e índices para armazenamento estável).
+  - `flush(mode: FlushMode.full)`: descarrega explicitamente gravações pendentes no armazenamento (**desnecessário após gravações rotineiras** — sob o padrão `RecoveryDurability.standard`, as gravações já têm garantia de recuperação antes de retornar, e grandes alterações de esquema, `backup()` e `close()` fazem flush automaticamente; use apenas em casos raros, como após um lote com `RecoveryDurability.async`). Modos: `recovery` (mais rápido; recuperação segura contra crash do app, não contra queda de energia), `recoveryDurable` (recuperação segura contra queda de energia), `full` (padrão, mais custoso; persiste todos os dados pendentes de tabelas e índices no armazenamento físico).
   - `deleteDatabase()`: remove todos os arquivos físicos e metadados da instância atual; use com cuidado
 - **Diagnóstico**
   - `db.status.memory()`: inspeciona as taxas de acertos do cache, o uso da página de índice e a alocação geral de heap
@@ -1695,7 +1698,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// Necessário apenas em casos raros (ex.: após um lote de gravações RecoveryDurability.async)
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

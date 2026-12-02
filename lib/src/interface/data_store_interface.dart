@@ -156,15 +156,23 @@ abstract class DataStoreInterface {
     required String? newKey,
   });
 
-  /// Flush pending writes to storage.
+  /// Explicitly flush pending writes to storage.
+  ///
+  /// Routine writes already carry recovery guarantees before returning
+  /// (default: [RecoveryDurability.standard]), and the engine automatically
+  /// manages flushing around critical operations such as major schema changes,
+  /// [backup], and [close]. Do not call [flush] after normal insert/update/delete
+  /// or KV writes; reserve it for rare cases such as after a batch of
+  /// [RecoveryDurability.async] writes. For stronger per-write durability,
+  /// prefer `durability: RecoveryDurability.durable`.
   ///
   /// [mode] controls scope and durability (default: [FlushMode.full]):
-  /// - [FlushMode.recovery]: fastest; recovery log to OS buffers only.
-  ///   Survives app interrupt / crash restart; power loss may lose data.
-  /// - [FlushMode.recoveryDurable]: recovery log to physical storage.
-  ///   Survives power loss so startup can recover all committed data.
-  /// - [FlushMode.full]: recovery log and all data (tables + indexes) to
-  ///   physical storage.
+  /// - [FlushMode.recovery]: fastest; ensures crash-safe recovery (survives
+  ///   app interrupt / crash restart; power loss may still lose data).
+  /// - [FlushMode.recoveryDurable]: slower; ensures power-loss safe recovery
+  ///   so startup can recover all committed data.
+  /// - [FlushMode.full]: most expensive; persists all pending table and index
+  ///   data to physical storage.
   ///
   Future<void> flush({
     FlushMode mode = FlushMode.full,

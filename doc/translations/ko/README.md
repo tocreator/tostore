@@ -704,6 +704,9 @@ ToStore는 **쓰기 작업이 결과를 반환하는 시점(`await` 완료 시)*
 | **`RecoveryDurability.durable`** | **응답 전 정전 자가 치유 보장** | 물리적 저장소에 강제 동기화 후 반환. 돌발 정전이나 커널 패닉 시에도 완전한 자가 치유 보장. 금융 거래 및 핵심 감사 데이터에 적합. |
 | **`RecoveryDurability.async`** | **초고속 처리량 (응답 후 비동기 저장)** | 메모리 큐에 추가 즉시 응답 반환. 응답을 반환한 후 적은 데이터량에서는 일반적으로 **몇 밀리초의 극히 짧은** 데이터 손실 윈도우만 존재. 대량 로그 수집에 적합. |
 
+> [!NOTE]
+> 일반 쓰기 작업은 결과를 반환하기 전에 기본값 `RecoveryDurability.standard`에 따른 복구 보장을 이미 갖추고 있으며, 주요 스키마 변경·`backup()`·`close()` 같은 핵심 작업에서도 엔진이 플러시를 자동으로 관리합니다. 일반 insert/update/delete 또는 KV 쓰기 후 `db.flush()`를 수동 호출하지 **마세요**. 개별 쓰기에 정전 대비가 필요하면 `durability: RecoveryDurability.durable`을 사용하세요.
+
 #### 1. 전역 기본 설정
 데이터베이스 초기화 시 `DataStoreConfig`에서 인스턴스 전역 기본 복구 수준을 설정:
 ```dart
@@ -1673,7 +1676,7 @@ final txResult2 = await db.transaction(() async {
   - `instancePath`: 물리적 저장소 디렉터리를 정확하게 찾습니다.
   - `getVersion()` / `setVersion(version)`: 애플리케이션 수준 마이그레이션 결정을 위한 비즈니스 정의 버전 제어(엔진 버전 아님)
 - **유지관리**
-  - `flush(mode: FlushMode.full)`: 보류 중인 쓰기를 스토리지에 강제로 반영합니다. 모드: `recovery`(가장 빠름. 복구 로그만 OS 버퍼에 기록. 앱 크래시 재시작은 복구 가능, 정전 시 데이터 손실 가능), `recoveryDurable`(복구 로그를 안정 스토리지에 기록. 정전 내성 목표), `full`(기본값. 복구 로그 + 테이블 데이터 + 인덱스를 안정 스토리지에 기록).
+  - `flush(mode: FlushMode.full)`: 보류 중인 쓰기를 명시적으로 플러시합니다(**일반 쓰기 후에는 불필요** — 기본 `RecoveryDurability.standard`에서 응답 전 복구 보장이 제공되며, 주요 스키마 변경·`backup()`·`close()` 시 엔진이 자동으로 관리합니다. `RecoveryDurability.async` 배치 쓰기 이후 등 극히 드문 경우에만 사용하세요). 모드: `recovery`(가장 빠름. 앱 크래시 복구 보장, 정전 대비 미지원), `recoveryDurable`(정전 복구 보장), `full`(기본값, 가장 비용이 큼. 보류 중인 모든 테이블 데이터와 인덱스를 물리 스토리지에 영구 저장).
   - `deleteDatabase()`: 현재 인스턴스에 대한 모든 실제 파일과 메타데이터를 제거합니다. 조심해서 사용하세요
 - **진단**
   - `db.status.memory()`: 캐시 적중률, 인덱스 페이지 사용량 및 전체 힙 할당을 검사합니다.
@@ -1695,7 +1698,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// 극히 드문 경우에만 필요 (예: RecoveryDurability.async 배치 쓰기 후 복구 보장 확보)
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

@@ -90,7 +90,7 @@ static Future<ToStore> memory({
 | `instancePath` | `String?` | Final storage directory |
 | `getVersion()` | `Future<int>` | User-defined only |
 | `setVersion(int)` | `Future<void>` | User-defined only |
-| `flush({FlushMode mode = FlushMode.full})` | `Future<void>` | Persist pending writes |
+| `flush({FlushMode mode = FlushMode.full})` | `Future<void>` | Explicit durability barrier (rarely needed; see Hard Rules) |
 | `close({bool flush = true, bool keepActiveSpace = true})` | `Future<void>` | Releases instance from pool; `flush: false` skips persisting outstanding writes after quiesce (still stops background work); `keepActiveSpace: false` clears active space (e.g. logout) |
 | `deleteDatabase({dbPath, dbName})` | `Future<void>` | Deletes DB files (closes with `flush: false`); removes instance from pool |
 
@@ -98,9 +98,9 @@ static Future<ToStore> memory({
 
 | Mode | Behavior |
 | :--- | :--- |
-| `recovery` | Fastest. Recovery log → OS buffers. Survives app crash; power loss may lose data. |
-| `recoveryDurable` | Recovery log → physical storage. Survives power loss. |
-| `full` | Default. Recovery log + all data (tables + indexes) → physical storage. |
+| `recovery` | Fastest. Ensures crash-safe recovery (survives app crash; power loss may still lose data). |
+| `recoveryDurable` | Slower. Ensures power-loss safe recovery so startup can recover all committed data. |
+| `full` | Default, most expensive. Persists all pending table and index data to physical storage. |
 
 ## Startup progress
 

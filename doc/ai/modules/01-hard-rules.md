@@ -48,6 +48,7 @@ RFC 2119 keywords apply.
 17. Agents SHOULD prefer indexed predicates, cursors/pagination, and `batch*` APIs for large writes.
 18. Agents SHOULD avoid loading unbounded result sets; use `limit` / `cursor` / streaming.
 19. For UI, prefer `watch` / `watchValue` over polling.
+19a. Agents MUST NOT call `db.flush()` after routine insert/update/delete or KV writes. Routine writes already carry recovery guarantees before returning (default: `RecoveryDurability.standard`), and the engine automatically manages flushing around major schema changes, `backup()`, and `close()`. Reserve `flush()` for rare barriers (e.g. after a batch of `RecoveryDurability.async` writes); for per-write power-loss safety, use `durability: RecoveryDurability.durable`.
 
 
 ## Documentation discipline

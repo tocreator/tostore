@@ -19,7 +19,8 @@ Instructions for coding agents working in this repository or generating ToStore 
 5. Unconditional update/delete MUST use `.allowUpdateAll()` / `.allowDeleteAll()`.
 6. Large-scale update/delete MUST use `.allowLargeScaleOperation()` and MUST NOT run inside a transaction.
 7. `ttl` and `expiresAt` MUST NOT be combined on one KV set.
-8. Do not invent APIs — check `llms-full.txt` or `doc/ai/modules/14-api-surface.md`.
+8. MUST NOT call `db.flush()` after routine writes (writes already carry recovery guarantees under default `RecoveryDurability.standard`, and schema changes / `backup` / `close` flush automatically; reserve `flush()` for rare cases like after `RecoveryDurability.async` batches).
+9. Do not invent APIs — check `llms-full.txt` or `doc/ai/modules/14-api-surface.md`.
 
 ## Where to read more
 

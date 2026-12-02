@@ -166,6 +166,7 @@ RFC 2119 keywords apply.
 17. Agents SHOULD prefer indexed predicates, cursors/pagination, and `batch*` APIs for large writes.
 18. Agents SHOULD avoid loading unbounded result sets; use `limit` / `cursor` / streaming.
 19. For UI, prefer `watch` / `watchValue` over polling.
+19a. Agents MUST NOT call `db.flush()` after routine insert/update/delete or KV writes. Routine writes already carry recovery guarantees before returning (default: `RecoveryDurability.standard`), and the engine automatically manages flushing around major schema changes, `backup()`, and `close()`. Reserve `flush()` for rare barriers (e.g. after a batch of `RecoveryDurability.async` writes); for per-write power-loss safety, use `durability: RecoveryDurability.durable`.
 
 
 ## Documentation discipline
@@ -268,7 +269,7 @@ static Future<ToStore> memory({
 | `instancePath` | `String?` | Final storage directory |
 | `getVersion()` | `Future<int>` | User-defined only |
 | `setVersion(int)` | `Future<void>` | User-defined only |
-| `flush({FlushMode mode = FlushMode.full})` | `Future<void>` | Persist pending writes |
+| `flush({FlushMode mode = FlushMode.full})` | `Future<void>` | Explicit durability barrier (rarely needed; see Hard Rules) |
 | `close({bool flush = true, bool keepActiveSpace = true})` | `Future<void>` | Releases instance from pool; `flush: false` skips persisting outstanding writes after quiesce (still stops background work); `keepActiveSpace: false` clears active space (e.g. logout) |
 | `deleteDatabase({dbPath, dbName})` | `Future<void>` | Deletes DB files (closes with `flush: false`); removes instance from pool |
 
@@ -276,9 +277,9 @@ static Future<ToStore> memory({
 
 | Mode | Behavior |
 | :--- | :--- |
-| `recovery` | Fastest. Recovery log → OS buffers. Survives app crash; power loss may lose data. |
-| `recoveryDurable` | Recovery log → physical storage. Survives power loss. |
-| `full` | Default. Recovery log + all data (tables + indexes) → physical storage. |
+| `recovery` | Fastest. Ensures crash-safe recovery (survives app crash; power loss may still lose data). |
+| `recoveryDurable` | Slower. Ensures power-loss safe recovery so startup can recover all committed data. |
+| `full` | Default, most expensive. Persists all pending table and index data to physical storage. |
 
 ## Startup progress
 
@@ -1908,7 +1909,7 @@ factory DataStoreConfig({
 | `defaultQueryLimit` | 1000 | Applied when query omits `limit` |
 | `maxQueryOffset` | 10000 | Deep offset rejected beyond this |
 | `enableJournal` | true (non-web) | Crash recovery |
-| `defaultRecoveryDurability` | `standard` | Recovery-log durability before write ack: `async` (enqueue; brief crash loss until background drain to OS), `standard` (OS page cache, crash-safe), `durable` (physical fsync, power-safe). Override per CRUD/batch via `durability:` / `.durability(...)` |
+| `defaultRecoveryDurability` | `standard` | Recovery guarantee before write ack: `standard` (default; crash-safe before response), `durable` (power-loss safe before response), `async` (immediate response; brief few-ms window on small writes). Override per CRUD/batch/KV via `durability:` / `.durability(...)` |
 | `persistRecoveryOnCommit` | true | Strong durability; false = faster, tiny crash risk |
 | `ttlCleanupIntervalMs` | ≥60000 | Background TTL scan |
 | `kvCapacityConfig` | null | Space KV FIFO/LRU capacity; do not set `sourceField` |
@@ -2329,6 +2330,9 @@ Common mistakes when generating ToStore client code. Prefer the ✅ form.
 
 - ❌ `batchUpsert` on tables without unique constraints
 - ✅ Ensure unique indexes / PK strategy supports upsert
+
+- ❌ Calling `await db.flush()` after routine `insert` / `update` / `delete` / KV writes (high overhead and unnecessary)
+- ✅ Rely on default `RecoveryDurability.standard` (already crash-safe before returning) or pass `durability: RecoveryDurability.durable` for power-loss safety; reserve `flush()` for rare barriers such as after `RecoveryDurability.async` batches
 
 ## KV
 

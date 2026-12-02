@@ -704,6 +704,9 @@ ToStore permite controlar con flexibilidad el nivel de autorreparación al **ret
 | **`RecoveryDurability.durable`** | **A prueba de cortes de energía antes de responder** | Persistencia física forzada antes del retorno. Garantiza recuperación autorreparable completa incluso ante cortes de energía repentinos o fallos del kernel. Ideal para transacciones financieras y auditorías críticas. |
 | **`RecoveryDurability.async`** | **Rendimiento máximo (guardado asíncrono)** | Encola en memoria y retorna de inmediato; tras retornar la respuesta, con volúmenes de datos pequeños generalmente solo existe una ventana de pérdida **extremadamente breve de unos pocos milisegundos**. Ideal para registros masivos y métricas. |
 
+> [!NOTE]
+> Las escrituras habituales ya cuentan con garantía de recuperación antes de retornar (predeterminado: `RecoveryDurability.standard`), y el motor gestiona el volcado automáticamente en cambios importantes de esquema, `backup()` y `close()`. **No** llame manualmente a `db.flush()` tras inserciones, actualizaciones, eliminaciones o escrituras KV normales; si necesita protección ante cortes de energía por escritura, use `durability: RecoveryDurability.durable`.
+
 #### 1. Configuración global predeterminada
 Configure el nivel de recuperación predeterminado para toda la instancia en `DataStoreConfig`:
 ```dart
@@ -1673,7 +1676,7 @@ Las siguientes API cubren la administración, el diagnóstico y el mantenimiento
   - `instancePath`: localiza el directorio de almacenamiento físico con precisión
   - `getVersion()` / `setVersion(version)`: control de versiones definido por el negocio para decisiones de migración a nivel de aplicación (no la versión del motor)
 - **Mantenimiento**
-  - `flush(mode: FlushMode.full)`: fuerza las escrituras pendientes al almacenamiento. Modos: `recovery` (más rápido; registro de recuperación solo a búferes del SO; sobrevive a fallos de la app, no a cortes de energía), `recoveryDurable` (registro de recuperación a almacenamiento estable; busca sobrevivir a cortes de energía), `full` (predeterminado; registro de recuperación + datos de tabla e índices a almacenamiento estable).
+  - `flush(mode: FlushMode.full)`: vuelca explícitamente las escrituras pendientes al almacenamiento (**no es necesario tras escrituras habituales**; con `RecoveryDurability.standard` ya existe garantía de recuperación antes de retornar, y el motor gestiona el volcado automáticamente en cambios importantes de esquema, `backup()` y `close()`; úselo solo en casos excepcionales, como tras un lote con `RecoveryDurability.async`). Modos: `recovery` (más rápido; recuperación ante fallos de la app, no ante cortes de energía), `recoveryDurable` (recuperación ante cortes de energía), `full` (predeterminado, más costoso; persiste todos los datos de tablas e índices pendientes en almacenamiento físico).
   - `deleteDatabase()`: elimina todos los archivos físicos y metadatos de la instancia actual; utilizar con cuidado
 - **Diagnóstico**
   - `db.status.memory()`: inspecciona las tasas de aciertos de la caché, el uso de la página de índice y la asignación general del montón
@@ -1695,7 +1698,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// Solo necesario en casos excepcionales (p. ej., tras un lote de escrituras con RecoveryDurability.async)
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

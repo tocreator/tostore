@@ -67,7 +67,7 @@ factory DataStoreConfig({
 | `defaultQueryLimit` | 1000 | Applied when query omits `limit` |
 | `maxQueryOffset` | 10000 | Deep offset rejected beyond this |
 | `enableJournal` | true (non-web) | Crash recovery |
-| `defaultRecoveryDurability` | `standard` | Recovery-log durability before write ack: `async` (enqueue; brief crash loss until background drain to OS), `standard` (OS page cache, crash-safe), `durable` (physical fsync, power-safe). Override per CRUD/batch via `durability:` / `.durability(...)` |
+| `defaultRecoveryDurability` | `standard` | Recovery guarantee before write ack: `standard` (default; crash-safe before response), `durable` (power-loss safe before response), `async` (immediate response; brief few-ms window on small writes). Override per CRUD/batch/KV via `durability:` / `.durability(...)` |
 | `persistRecoveryOnCommit` | true | Strong durability; false = faster, tiny crash risk |
 | `ttlCleanupIntervalMs` | ≥60000 | Background TTL scan |
 | `kvCapacityConfig` | null | Space KV FIFO/LRU capacity; do not set `sourceField` |

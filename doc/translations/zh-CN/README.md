@@ -723,6 +723,9 @@ ToStore 支持在**数据操作返回响应结果时**，灵活控制写入数�
 | **`RecoveryDurability.durable`** | **返回前具备防断电自愈能力** | 强制物理落盘，即使设备突发断电、内核宕机亦可完整自愈恢复。适用于关键交易等严苛场景。 |
 | **`RecoveryDurability.async`** | **极速吞吐（返回后异步保存）** | 内存入队后立即返回响应结果；在返回响应结果后，小数据量下多数仅存在**几毫秒极其短暂**的数据丢失窗口期。适用于海量非核心数据。 |
 
+> [!NOTE]
+> 常规数据操作在返回结果前已按默认 `RecoveryDurability.standard` 具备崩溃恢复保障，且重大表结构变更、`backup()`、`close()` 等关键流程引擎均会自动维护落盘，因此日常增删改与 KV 写入后**无需**手动调用 `db.flush()`；若单次写入需防断电保障，优先使用 `durability: RecoveryDurability.durable`。
+
 #### 1. 全局默认配置
 在初始化数据库时，通过 `DataStoreConfig` 配置当前实例的默认恢复保障级别：
 ```dart
@@ -1696,8 +1699,8 @@ final txResult2 = await db.transaction(() async {
   - `config`：查看当前实例最终生效的 `DataStoreConfig` 配置快照。
   - `instancePath`：准确定位数据存储目录。
   - `getVersion()` / `setVersion(version)`：业务自定义版本控制。用于记录应用自身的数据库版本号（非引擎版本），方便业务进行手动逻辑迁移判定。
-- **底线性维护 (Maintenance)**
-  - `flush(mode: FlushMode.full)`：强制待写数据落盘。模式：`recovery`（最快，恢复日志仅写 OS 缓存，防应用中断、崩溃重启，断电可能丢数据）、`recoveryDurable`（恢复日志写物理文件，防断电）、`full`（默认；恢复日志 + 表数据 + 索引全量写物理文件）。
+- **底层维护 (Maintenance)**
+  - `flush(mode: FlushMode.full)`：按需显式刷盘（**日常增删改后无需调用**——常规写入在返回前已按默认 `RecoveryDurability.standard` 具备恢复保障，且重大表结构变更、`backup()`、`close()` 等关键节点引擎均会自动维护落盘；仅在批量使用 `RecoveryDurability.async` 写入后等极少数场景按需调用）。模式：`recovery`（最快，保障防应用崩溃/强杀恢复，不防突发断电）、`recoveryDurable`（保障防突发断电恢复）、`full`（默认，开销最高；全量表数据与索引写入物理存储）。
   - `deleteDatabase()`：全量清除。抹除当前实例的所有物理文件及其元数据，慎用。
 - **一站式诊断 (Diagnostics)**
   - `db.status.memory()`：内存快照诊断。查看读写缓存命中率、索引页占用及整体堆内存分配。
@@ -1719,7 +1722,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// 仅在极少数场景按需调用（例如批量使用 RecoveryDurability.async 写入后需显式确保恢复保障）
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

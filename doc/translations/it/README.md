@@ -704,6 +704,9 @@ ToStore consente di controllare in modo flessibile il livello di autoripristino 
 | **`RecoveryDurability.durable`** | **A prova di blackout prima della risposta** | Scrittura fisica forzata sull'archivio prima del ritorno. Garantisce il completo autoripristino anche in caso di improvvisa interruzione di corrente o kernel panic. Ideale per transazioni finanziarie e audit critici. |
 | **`RecoveryDurability.async`** | **Massimo throughput (salvataggio asincrono)** | Accodato in memoria e restituisce immediatamente la risposta; dopo il ritorno, con volumi di dati ridotti esiste generalmente solo una finestra di perdita **estremamente breve di pochi millisecondi**. Ideale per log ad alto volume e metriche. |
 
+> [!NOTE]
+> Le scritture ordinarie offrono già una garanzia di ripristino prima di restituire la risposta (predefinito: `RecoveryDurability.standard`), e il motore gestisce automaticamente il flush per modifiche importanti allo schema, `backup()` e `close()`. **Non** chiamare `db.flush()` dopo normali operazioni di insert/update/delete o KV; se serve protezione contro interruzioni di corrente per una scrittura, usa `durability: RecoveryDurability.durable`.
+
 #### 1. Configurazione globale predefinita
 Configura il livello di ripristino predefinito per l'istanza in `DataStoreConfig`:
 ```dart
@@ -1673,7 +1676,7 @@ Le seguenti API coprono l'amministrazione del database, la diagnostica e la manu
   - `instancePath`: individua con precisione la directory di archiviazione fisica
   - `getVersion()` / `setVersion(version)`: controllo della versione definito dal business per le decisioni di migrazione a livello di applicazione (non la versione del motore)
 - **Manutenzione**
-  - `flush(mode: FlushMode.full)`: forza la scrittura dei dati in sospeso sullo storage. Modalità: `recovery` (più veloce; log di ripristino solo nei buffer OS; sopravvive a crash dell'app, non a interruzioni di corrente), `recoveryDurable` (log di ripristino su storage stabile; mira a sopravvivere alle interruzioni di corrente), `full` (predefinito; log di ripristino + dati tabella e indici su storage stabile).
+  - `flush(mode: FlushMode.full)`: scarica esplicitamente le scritture in sospeso sullo storage (**non necessario dopo scritture ordinarie**: con il valore predefinito `RecoveryDurability.standard` le scritture dispongono già di garanzia di ripristino prima del ritorno, e il motore gestisce automaticamente il flush per modifiche importanti allo schema, `backup()` e `close()`; usare solo in rari casi, ad esempio dopo un batch con `RecoveryDurability.async`). Modalità: `recovery` (più veloce; ripristino sicuro da crash dell'app, non da interruzioni di corrente), `recoveryDurable` (ripristino sicuro da interruzioni di corrente), `full` (predefinito, più costoso; persiste tutti i dati di tabelle e indici in sospeso sullo storage fisico).
   - `deleteDatabase()`: rimuove tutti i file fisici e i metadati per l'istanza corrente; utilizzare con cura
 - **Diagnostica**
   - `db.status.memory()`: controlla i rapporti di riscontro della cache, l'utilizzo della pagina indice e l'allocazione complessiva dell'heap
@@ -1695,7 +1698,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// Necessario solo in rari casi (es. dopo un batch di scritture con RecoveryDurability.async)
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

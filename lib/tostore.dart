@@ -1433,27 +1433,42 @@ class ToStore implements DataStoreInterface {
     return result;
   }
 
-  /// Flush pending writes to storage.
+  /// Explicitly flush pending writes to storage.
+  ///
+  /// Routine writes already carry recovery guarantees before returning
+  /// (default: [RecoveryDurability.standard]), and the engine automatically
+  /// manages flushing around critical operations such as major schema changes,
+  /// [backup], and [close]. Do not call [flush] after normal insert/update/delete
+  /// or KV writes (especially the default [FlushMode.full], which is expensive).
+  /// Only call it explicitly in rare cases—for example, to establish a recovery
+  /// barrier after a batch of [RecoveryDurability.async] writes. For stronger
+  /// per-write durability, prefer `durability: RecoveryDurability.durable`.
   ///
   /// [mode] controls scope and durability (default: [FlushMode.full]):
-  /// - [FlushMode.recovery]: fastest; recovery log to OS buffers only.
-  ///   Survives app interrupt / crash restart; power loss may lose data.
-  /// - [FlushMode.recoveryDurable]: recovery log to physical storage.
-  ///   Survives power loss so startup can recover all committed data.
-  /// - [FlushMode.full]: recovery log and all data (tables + indexes) to
-  ///   physical storage.
+  /// - [FlushMode.recovery]: fastest; ensures crash-safe recovery (survives
+  ///   app interrupt / crash restart; power loss may still lose data).
+  /// - [FlushMode.recoveryDurable]: slower; ensures power-loss safe recovery
+  ///   so startup can recover all committed data.
+  /// - [FlushMode.full]: most expensive; persists all pending table and index
+  ///   data to physical storage.
   ///
-  /// 将待落盘数据刷入存储。
-  /// [mode] 控制刷盘范围与强度（默认 [FlushMode.full]）：
-  /// - [FlushMode.recovery]：最快；恢复日志仅写入 OS 缓存。
-  ///   防应用中断、崩溃重启可恢复；注意断电会丢失数据。
-  /// - [FlushMode.recoveryDurable]：稍微耗时；恢复日志写入物理文件。
-  ///   防断电故障，断电后启动可恢复全部数据。
-  /// - [FlushMode.full]：比较耗时；恢复日志及数据全量写入物理文件。
+  /// 按需显式将待处理写入刷入存储。
   ///
-  /// Example:
+  /// 常规增删改及 KV 写入在返回结果前已按默认 [RecoveryDurability.standard] 具备
+  /// 崩溃恢复保障，且重大表结构变更、[backup]、[close] 等关键节点引擎均会自动
+  /// 维护落盘，因此**切勿**在常规写操作后手动调用 [flush]（默认 [FlushMode.full]
+  /// 开销很高）。仅在批量使用 [RecoveryDurability.async] 写入后需显式确保恢复
+  /// 保障等极少数场景按需调用；若单次写入需防断电保障，优先使用
+  /// `durability: RecoveryDurability.durable`。
+  ///
+  /// [mode] 控制刷盘范围与恢复强度（默认 [FlushMode.full]）：
+  /// - [FlushMode.recovery]：最快；确保具备防应用中断、崩溃重启恢复能力（不防突发断电）。
+  /// - [FlushMode.recoveryDurable]：较耗时；确保具备防突发断电恢复能力，断电重启可恢复全部已提交数据。
+  /// - [FlushMode.full]：开销最高；全量落盘，将所有待处理表数据与索引写入物理存储。
+  ///
+  /// Example (rare barrier after async batch writes):
   /// ```dart
-  /// await db.flush(); // full
+  /// await db.batchInsert('logs', logList, durability: RecoveryDurability.async);
   /// await db.flush(mode: FlushMode.recovery);
   /// ```
   @override

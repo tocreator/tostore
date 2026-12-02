@@ -704,6 +704,9 @@ ToStore, **yazma işlemlerinin sonuç döndürdüğü anda (`await` tamamlandı�
 | **`RecoveryDurability.durable`** | **Yanıt öncesi elektrik kesintisine dayanıklı** | Geri dönmeden önce fiziksel depolamaya zorlanır. Ani güç kesintilerinde veya çekirdek çökmelerinde bile tam kendini iyileştirme garantisi sunar. Finansal işlemler ve kritik denetimler için uygundur. |
 | **`RecoveryDurability.async`** | **Maksimum işleme hızı (asenkron kaydetme)** | Bellek kuyruğuna alınır ve hemen yanıt döner; yanıt döndükten sonra küçük veri hacimlerinde genellikle yalnızca **birkaç milisaniyelik son derece kısa** bir veri kaybı penceresi bulunur. Yüksek hacimli günlükler ve metrikler için idealdir. |
 
+> [!NOTE]
+> Rutin yazma işlemleri yanıt dönmeden önce varsayılan `RecoveryDurability.standard` kurtarma güvencesine sahiptir ve motor önemli şema değişiklikleri, `backup()` ve `close()` sırasında flush işlemini otomatik yönetir. Normal insert/update/delete veya KV yazmalarından sonra `db.flush()` çağırmayın; tek bir yazmada güç kesintisine karşı koruma gerekiyorsa `durability: RecoveryDurability.durable` kullanın.
+
 #### 1. Genel Varsayılan Yapılandırma
 Veritabanı başlatılırken `DataStoreConfig` içinde örnek genelindeki varsayılan düzeyi ayarlayın:
 ```dart
@@ -1672,7 +1675,7 @@ Aşağıdaki API'ler, eklenti tarzı geliştirme, yönetici panelleri ve operasy
   - `instancePath`: fiziksel depolama dizinini tam olarak bulun
   - `getVersion()` / `setVersion(version)`: uygulama düzeyinde geçiş kararları için iş tanımlı sürüm kontrolü (motor sürümü değil)
 - **Bakım**
-  - `flush(mode: FlushMode.full)`: bekleyen yazmaları depolamaya zorla. Modlar: `recovery` (en hızlı; kurtarma günlüğü yalnızca OS arabelleklerine; uygulama çökmesinden sonra kurtarılabilir, güç kesintisinde veri kaybı olabilir), `recoveryDurable` (kurtarma günlüğü kalıcı depolamaya; güç kesintisine dayanmayı hedefler), `full` (varsayılan; kurtarma günlüğü + tablo ve dizin verileri kalıcı depolamaya).
+  - `flush(mode: FlushMode.full)`: bekleyen yazmaları açıkça depolamaya aktarır (**rutin yazmalardan sonra gerekmez** — varsayılan `RecoveryDurability.standard` ile yazmalar yanıt dönmeden önce kurtarma güvencesine sahiptir ve motor önemli şema değişiklikleri, `backup()` ve `close()` işlemlerinde flush'ı otomatik yönetir; yalnızca `RecoveryDurability.async` toplu yazmaları sonrası gibi nadir durumlarda kullanın). Modlar: `recovery` (en hızlı; uygulama çökmesine karşı kurtarma, güç kesintisine karşı koruma sağlamaz), `recoveryDurable` (güç kesintisine karşı kurtarma), `full` (varsayılan, en maliyetli; bekleyen tüm tablo ve dizin verilerini kalıcı depolamaya yazar).
   - `deleteDatabase()`: geçerli örnek için tüm fiziksel dosyaları ve meta verileri kaldırın; dikkatli kullanın
 - **Teşhis**
   - `db.status.memory()`: önbellek isabet oranlarını, dizin sayfası kullanımını ve genel yığın tahsisini inceleyin
@@ -1694,7 +1697,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// Yalnızca nadir durumlarda gerekir (ör. RecoveryDurability.async toplu yazmaları sonrası)
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();

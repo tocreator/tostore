@@ -704,6 +704,9 @@ ToStore は、**書き込み操作が結果を返す時点（`await` 完了時�
 | **`RecoveryDurability.durable`** | **応答前に停電耐性自己修復保証** | 物理ストレージへの強制同期を行ってから復帰。突然の停電やカーネルクラッシュ時でも完全自己修復。金融取引や重要監査データに最適。 |
 | **`RecoveryDurability.async`** | **超高速スループット（応答後非同期保存）** | メモリキューに追加後直ちに応答。応答を返した後、少量のデータであれば通常わずか**数ミリ秒の極めて短い**データ損失ウィンドウが存在するのみ。大量のログやメトリクスに最適。 |
 
+> [!NOTE]
+> 通常の書き込み操作は結果を返す前にデフォルトの `RecoveryDurability.standard` による復旧保証を備えており、大規模なスキーマ変更・`backup()`・`close()` などの重要な処理でもエンジンが自動的にフラッシュを管理します。通常の insert/update/delete や KV 書き込み後に `db.flush()` を手動呼び出し**しないでください**。個別の書き込みで停電耐性が必要な場合は `durability: RecoveryDurability.durable` を使用してください。
+
 #### 1. グローバルデフォルト設定
 データベース初期化時に `DataStoreConfig` でインスタンス全体のデフォルト復旧レベルを設定：
 ```dart
@@ -1672,7 +1675,7 @@ final txResult2 = await db.transaction(() async {
   - `instancePath`: 物理ストレージ ディレクトリを正確に特定します
   - `getVersion()` / `setVersion(version)`: アプリケーション レベルの移行決定のためのビジネス定義のバージョン管理 (エンジンのバージョンではありません)
 - **メンテナンス**
-  - `flush(mode: FlushMode.full)`: 保留中の書き込みをストレージへ強制反映します。モード: `recovery`（最速。復旧ログのみ OS バッファへ。アプリクラッシュ再開は復旧可能、停電ではデータ損失の可能性）、`recoveryDurable`（復旧ログを物理ストレージへ。停電耐性を想定）、`full`（デフォルト。復旧ログ + テーブルデータ + インデックスを物理ストレージへ）。
+  - `flush(mode: FlushMode.full)`: 保留中の書き込みを明示的にフラッシュします（**通常の書き込み後には不要**——デフォルトの `RecoveryDurability.standard` で応答前に復旧保証があり、重要なスキーマ変更・`backup()`・`close()` でもエンジンが自動管理します。`RecoveryDurability.async` のバッチ書き込み後など極めて限定的な場面でのみ使用してください）。モード: `recovery`（最速。アプリクラッシュからの復旧を保証、停電には非対応）、`recoveryDurable`（停電からの復旧を保証）、`full`（デフォルト、最も高コスト。保留中の全テーブルデータとインデックスを物理ストレージへ永続化）。
   - `deleteDatabase()`: 現在のインスタンスのすべての物理ファイルとメタデータを削除します。慎重に使用してください
 - **診断**
   - `db.status.memory()`: キャッシュ ヒット率、インデックス ページの使用状況、および全体的なヒープ割り当てを検査します。
@@ -1694,7 +1697,8 @@ print(spaceInfo.toJson());
 print(tableSchema?.toJson());
 print(tableInfo?.toJson());
 
-await db.flush();
+// 極めて限定的な場面のみ使用（例: RecoveryDurability.async のバッチ書き込み後に復旧保証を確保したい場合）
+// await db.flush(mode: FlushMode.recovery);
 
 final memoryInfo = await db.status.memory();
 final configInfo = await db.status.config();
