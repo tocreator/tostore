@@ -42,7 +42,7 @@ ToStore est un moteur de données nouvelle génération pour l'ère de l'AGI, co
 
 Le modelage d'exécution et les chemins non bloquants maintiennent l'évolution de l'architecture toujours en ligne : changements déclaratifs de schéma, rotation des clés et refactoring massif se terminent sans interruption. Il prend en charge la modélisation autonome et l'évolution dynamique de la mémoire d'agent, ainsi que l'exploitation automatisée, l'évolution autonome et l'itération continue — sans interrompre le service. Ses capacités de base de données de niveau entreprise incluent les transactions ACID, requêtes relationnelles complexes (JOINs, clés étrangères en cascade), TTL au niveau table, éviction par capacité (FIFO / LRU), agrégations, expressions atomiques, chiffrement, isolation multi-espace avec partage global, auto-récupération et protocole standardisé de codes d'état — pour charges à haute concurrence, simulation sandbox et multi-tenant, tout en répondant naturellement aux besoins des agents : métabolisme de mémoire, isolation cognitive du sujet et partage de connaissances collectives, feedback déterministe et auto-correction.
 
-À mesure que les mondes ouverts immersifs, la réalité mixte et les agents compagnons toujours actifs se déploient, le calcul s'étend au terminal : les appareils deviennent des nœuds intelligents de génération locale, de perception de l'environnement, de décisions en temps réel et de collaboration de données. Les architectures conventionnelles à usage unique peinent à satisfaire à la fois faible latence, haute disponibilité, offline-first et évolution en ligne. Né à l'origine des besoins fondamentaux de R&D du moteur de génération de réalité [ToWorld](https://github.com/tocreator/toworld) et évoluant aujourd'hui comme moteur de données généraliste indépendant, ToStore a été conçu pour cela — avec une architecture de nœuds Self-Routing et plusieurs algorithmes de clé primaire distribuée, les nœuds sont hautement autonomes et s'étendent horizontalement de façon élastique. Utilisable immédiatement comme base de données embarquée local-first, ou évolutif vers un cluster multinœud cloud avec collaboration périphérie–cloud — socle de données pour les applications LLM, l'interaction multimodale, la mémoire d'agent court et long terme, le RAG, les bases de connaissances locales, la modélisation spatiale et la collaboration IA sur appareil.
+À mesure que les mondes ouverts immersifs, la réalité mixte et les agents compagnons toujours actifs se déploient, le calcul s'étend au terminal : les appareils deviennent des nœuds intelligents de génération locale, de perception de l'environnement, de décisions en temps réel et de collaboration de données. Les architectures conventionnelles à usage unique peinent à satisfaire à la fois faible latence, haute disponibilité, offline-first et évolution en ligne. Né à l'origine des besoins fondamentaux de R&D du moteur de génération de réalité [ToWorld](https://github.com/TowayWorld/toworld) et évoluant aujourd'hui comme moteur de données généraliste indépendant, ToStore a été conçu pour cela — avec une architecture de nœuds Self-Routing et plusieurs algorithmes de clé primaire distribuée, les nœuds sont hautement autonomes et s'étendent horizontalement de façon élastique. Utilisable immédiatement comme base de données embarquée local-first, ou évolutif vers un cluster multinœud cloud avec collaboration périphérie–cloud — socle de données pour les applications LLM, l'interaction multimodale, la mémoire d'agent court et long terme, le RAG, les bases de connaissances locales, la modélisation spatiale et la collaboration IA sur appareil.
 
 ## <a id="key-features"></a>Principales fonctionnalités
 
@@ -92,7 +92,7 @@ dependencies:
 
 ### For AI Coding Assistants
 
-Pour générer du code client ToStore avec un assistant IA, fournissez-lui le corpus mono-fichier [`llms-full.txt`](../../../llms-full.txt) — par exemple `@llms-full.txt` dans l'IDE, téléversez/collez le fichier, ou indexez son [raw URL](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt) dans la documentation de l'assistant. Il contient les signatures d'API, contraintes et anti-modèles pour aligner le modèle sur la surface publique réelle. Index : [`llms.txt`](../../../llms.txt).
+Pour générer du code client ToStore avec un assistant IA, fournissez-lui le corpus mono-fichier [`llms-full.txt`](../../../llms-full.txt) — par exemple `@llms-full.txt` dans l'IDE, téléversez/collez le fichier, ou indexez son [raw URL](https://raw.githubusercontent.com/TowayWorld/tostore/main/llms-full.txt) dans la documentation de l'assistant. Il contient les signatures d'API, contraintes et anti-modèles pour aligner le modèle sur la surface publique réelle. Index : [`llms.txt`](../../../llms.txt).
 
 ## <a id="quick-start"></a>Démarrage rapide
 
@@ -2012,16 +2012,16 @@ Points forts du suite 100K et validation edge à l'échelle du milliard (3 tours
 Graphiques complets et toutes les opérations : **[Benchmarks](../../BENCHMARKS.md)**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
 </p>
 
-- **Démo des performances de base** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>) : l'aperçu GIF peut ne pas tout afficher. Veuillez ouvrir la vidéo pour la démonstration complète. Même sur les appareils mobiles ordinaires, le démarrage, la pagination et la récupération restent stables et fluides même lorsque l'ensemble de données dépasse 100 millions d'enregistrements.
+- **Démo des performances de base** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>) : l'aperçu GIF peut ne pas tout afficher. Veuillez ouvrir la vidéo pour la démonstration complète. Même sur les appareils mobiles ordinaires, le démarrage, la pagination et la récupération restent stables et fluides même lorsque l'ensemble de données dépasse 100 millions d'enregistrements.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
 </p>
 
-- **Test de stress de reprise après sinistre** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>) : lors des écritures à haute fréquence, le processus est intentionnellement interrompu encore et encore pour simuler des crashs et des pannes de courant. ToStore est capable de récupérer rapidement.
+- **Test de stress de reprise après sinistre** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>) : lors des écritures à haute fréquence, le processus est intentionnellement interrompu encore et encore pour simuler des crashs et des pannes de courant. ToStore est capable de récupérer rapidement.
 
 
 ### Conseils d'expérience
@@ -2038,9 +2038,9 @@ Si ToStore vous aide, donnez-nous un ⭐️, c'est l'une des meilleures façons 
 ToStore est un moteur de données moderne en évolution continue, et nous accueillons chaleureusement les contributions de la communauté.
 Qu'il s'agisse de corriger des bugs, d'améliorer la documentation, de perfectionner l'architecture ou de proposer de nouvelles idées, vous pouvez participer via PR :
 
-- 🔗 **Soumettre un PR** : [Pull Requests](https://github.com/tocreator/tostore/pulls)
-- 📖 **Dépôt** : [GitHub](https://github.com/tocreator/tostore)
-- 📢 **Rapport de problèmes** : [GitHub Issues](https://github.com/tocreator/tostore/issues)
-- 💬 **Discussion technique** : [GitHub Discussions](https://github.com/tocreator/tostore/discussions)
+- 🔗 **Soumettre un PR** : [Pull Requests](https://github.com/TowayWorld/tostore/pulls)
+- 📖 **Dépôt** : [GitHub](https://github.com/TowayWorld/tostore)
+- 📢 **Rapport de problèmes** : [GitHub Issues](https://github.com/TowayWorld/tostore/issues)
+- 💬 **Discussion technique** : [GitHub Discussions](https://github.com/TowayWorld/tostore/discussions)
 
-
+> Intéressé(e) par nos travaux et projets open source ? Nous accueillons chaleureusement la co-création et la collaboration — visitez [Toway sur GitHub](https://github.com/TowayWorld) pour nous contacter.

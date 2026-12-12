@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io' if (dart.library.html) '../../interface/io_stub.dart';
+import 'dart:io' if (dart.library.js_interop) '../../interface/io_stub.dart';
 import 'dart:math';
 import 'dart:typed_data';
 

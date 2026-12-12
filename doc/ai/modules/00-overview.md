@@ -88,7 +88,7 @@ As immersive open worlds, mixed reality, and always-on companion agents move int
 
 - Name: `tostore`
 - Import: `import 'package:tostore/tostore.dart';`
-- Repository: https://github.com/tocreator/tostore
+- Repository: https://github.com/TowayWorld/tostore
 
 ```yaml
 dependencies:

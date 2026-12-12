@@ -42,7 +42,7 @@ ToStore는 AGI 시대를 위한 차세대 데이터 엔진으로, 통합 아키�
 
 런타임 모델링과 논블로킹 실행 경로로 아키텍처 진화는 항상 온라인입니다. 선언적 스키마 변경, 키 순환, 대규모 데이터 리팩토링이 무중단으로 완료됩니다. 자율 모델링과 동적 에이전트 메모리 진화, 그리고 자동화 운영·자율 진화·지속적 반복을 지원하며 서비스는 중단되지 않습니다. ACID 트랜잭션, 복잡한 관계 쿼리(JOIN, 계단식 외래 키), 테이블 수준 TTL, 용량 축출(FIFO / LRU), 집계, 원자 표현식, 암호화, 다중 공간 격리와 전역 공유, 자가 복구, 표준화 상태 코드 프로토콜 등 엔터프라이즈급 데이터베이스 능력을 갖추어 고동시성 업무, 샌드박스 검증, 멀티테넌트에 대응하며, 에이전트의 기억 대사·주체 인지 격리와 집단 지식 공유·결정적 피드백·자기 교정 요구에도 자연스럽게 부합합니다.
 
-몰입형 오픈 월드, 혼합 현실, 상시 동반 에이전트 등 프론티어 영역이 현실화되면서 연산은 단말로 확장되고, 단말은 국소 생성·환경 인식·실시간 의사결정·데이터 협동의 지능 노드가 됩니다. 기존의 단일 목적 아키텍처는 저지연·고가용·오프라인 우선·온라인 진화를 동시에 충족하기 어렵습니다. ToStore는 현실 생성 엔진 [ToWorld](https://github.com/tocreator/toworld)의 기반 연구개발 수요에서 출발해 독립적인 범용 데이터 엔진으로 지속 진화하고 있으며, Self-Routing 분산 노드 아키텍처와 다양한 분산 기본 키 알고리즘을 내장해 노드가 고도로 자율적이며 탄력적으로 수평 확장됩니다. 로컬 우선 임베디드 데이터베이스로 바로 쓸 수도, 클라우드 다중 노드 클러스터와 엣지-클라우드 협동으로 진화할 수도 있어 LLM 앱, 멀티모달 상호작용, 장단기 에이전트 메모리, RAG, 로컬 지식 베이스, 공간 모델링, 온디바이스 AI 자율 협동 등의 데이터 기반이 됩니다.
+몰입형 오픈 월드, 혼합 현실, 상시 동반 에이전트 등 프론티어 영역이 현실화되면서 연산은 단말로 확장되고, 단말은 국소 생성·환경 인식·실시간 의사결정·데이터 협동의 지능 노드가 됩니다. 기존의 단일 목적 아키텍처는 저지연·고가용·오프라인 우선·온라인 진화를 동시에 충족하기 어렵습니다. ToStore는 현실 생성 엔진 [ToWorld](https://github.com/TowayWorld/toworld)의 기반 연구개발 수요에서 출발해 독립적인 범용 데이터 엔진으로 지속 진화하고 있으며, Self-Routing 분산 노드 아키텍처와 다양한 분산 기본 키 알고리즘을 내장해 노드가 고도로 자율적이며 탄력적으로 수평 확장됩니다. 로컬 우선 임베디드 데이터베이스로 바로 쓸 수도, 클라우드 다중 노드 클러스터와 엣지-클라우드 협동으로 진화할 수도 있어 LLM 앱, 멀티모달 상호작용, 장단기 에이전트 메모리, RAG, 로컬 지식 베이스, 공간 모델링, 온디바이스 AI 자율 협동 등의 데이터 기반이 됩니다.
 
 ## <a id="key-features"></a>주요 기능
 
@@ -92,7 +92,7 @@ dependencies:
 
 ### For AI Coding Assistants
 
-AI 어시스턴트로 ToStore 클라이언트 코드를 생성할 때는 단일 파일 명세 [`llms-full.txt`](../../../llms-full.txt)를 제공하세요. IDE에서 `@llms-full.txt`, 파일 업로드/붙여넣기, 또는 [raw URL](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt)을 어시스턴트 문서에 등록하면 됩니다. API 시그니처·제약·안티패턴이 포함되어 공개 API에 맞게 작성하는 데 도움이 됩니다. 인덱스: [`llms.txt`](../../../llms.txt).
+AI 어시스턴트로 ToStore 클라이언트 코드를 생성할 때는 단일 파일 명세 [`llms-full.txt`](../../../llms-full.txt)를 제공하세요. IDE에서 `@llms-full.txt`, 파일 업로드/붙여넣기, 또는 [raw URL](https://raw.githubusercontent.com/TowayWorld/tostore/main/llms-full.txt)을 어시스턴트 문서에 등록하면 됩니다. API 시그니처·제약·안티패턴이 포함되어 공개 API에 맞게 작성하는 데 도움이 됩니다. 인덱스: [`llms.txt`](../../../llms.txt).
 
 ## <a id="quick-start"></a>빠른 시작
 
@@ -2012,16 +2012,16 @@ final db = await ToStore.open(
 전체 차트와 모든 항목: **[Benchmarks](../../BENCHMARKS.md)**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
 </p>
 
-- **기본 성능 데모**(<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): GIF 미리보기에 모든 내용이 표시되지 않을 수 있습니다. 전체 데모를 보려면 비디오를여십시오. 일반 모바일 기기에서도 데이터 세트가 1억 레코드를 초과하더라도 시작, 페이징, 검색이 안정적이고 원활하게 유지됩니다.
+- **기본 성능 데모**(<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): GIF 미리보기에 모든 내용이 표시되지 않을 수 있습니다. 전체 데모를 보려면 비디오를여십시오. 일반 모바일 기기에서도 데이터 세트가 1억 레코드를 초과하더라도 시작, 페이징, 검색이 안정적이고 원활하게 유지됩니다.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
 </p>
 
-- **재해 복구 스트레스 테스트**(<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): 빈도가 높은 쓰기 중에는 충돌 및 정전을 시뮬레이션하기 위해 프로세스가 의도적으로 계속해서 중단됩니다. 투스토어는 빠른 복구가 가능합니다.
+- **재해 복구 스트레스 테스트**(<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): 빈도가 높은 쓰기 중에는 충돌 및 정전을 시뮬레이션하기 위해 프로세스가 의도적으로 계속해서 중단됩니다. 투스토어는 빠른 복구가 가능합니다.
 
 
 ### 경험 팁
@@ -2038,9 +2038,9 @@ ToStore가 도움이 되셨다면 ⭐️를 부탁드립니다. 프로젝트를 
 ToStore는 지속적으로 진화하는 현대적인 데이터 엔진으로, 커뮤니티의 기여를 진심으로 환영합니다.
 버그 수정, 문서 개선, 아키텍처 개선, 새로운 아이디어 제안 등 PR을 통해 참여해 주세요:
 
-- 🔗 **PR 제출**: [Pull Requests](https://github.com/tocreator/tostore/pulls)
-- 📖 **저장소**: [GitHub](https://github.com/tocreator/tostore)
-- 📢 **문제 보고**: [GitHub Issues](https://github.com/tocreator/tostore/issues)
-- 💬 **기술적 토론**: [GitHub Discussions](https://github.com/tocreator/tostore/discussions)
+- 🔗 **PR 제출**: [Pull Requests](https://github.com/TowayWorld/tostore/pulls)
+- 📖 **저장소**: [GitHub](https://github.com/TowayWorld/tostore)
+- 📢 **문제 보고**: [GitHub Issues](https://github.com/TowayWorld/tostore/issues)
+- 💬 **기술적 토론**: [GitHub Discussions](https://github.com/TowayWorld/tostore/discussions)
 
-
+> 저희의 오픈소스 활동과 프로젝트에 관심이 있으신가요? 공동 창작과 협업을 진심으로 환영합니다. [Toway (GitHub)](https://github.com/TowayWorld)를 방문해 연락해 주세요.

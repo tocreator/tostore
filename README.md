@@ -42,7 +42,7 @@ ToStore is a next-generation data engine for the AGI era, covering local, edge, 
 
 Runtime modeling and non-blocking execution paths keep architecture evolution always online: declarative schema changes, key rotation, and massive data refactoring complete seamlessly without downtime. It supports autonomous modeling and dynamic agent memory evolution, plus automated O&M, autonomous evolution, and continuous iteration—without interrupting service. Enterprise-grade database capabilities include ACID transactions, complex relational queries (JOINs, cascading foreign keys), table-level TTL, capacity eviction (FIFO / LRU), aggregations, atomic expressions, encryption, multi-space isolation with global sharing, self-healing recovery, and a standardized status-code protocol—serving high-concurrency workloads, sandbox simulation, and multi-tenant scenarios, while naturally fitting agents' needs for memory metabolism, subject cognitive isolation and collective knowledge sharing, deterministic feedback, and self-correction.
 
-As immersive open worlds, mixed reality, and always-on companion agents move into production, computing extends to the device edge: terminals become intelligent nodes for local generation, environmental awareness, real-time decisions, and data collaboration. Conventional single-purpose architectures struggle to satisfy low latency, high availability, offline-first, and online evolution at once. Originally born out of the foundational R&D demands of the [ToWorld](https://github.com/tocreator/toworld) reality generation engine and evolving as an independent general-purpose data engine, ToStore was built for this—with a built-in Self-Routing distributed node architecture and multiple distributed primary-key algorithms, nodes are highly autonomous and elastically horizontally scalable. Use it as a local-first embedded database out of the box, or evolve into a cloud multi-node cluster with edge–cloud collaboration—providing a data foundation for LLM applications, multimodal interaction, short- and long-term agent memory, RAG, local knowledge bases, spatial modeling, and on-device AI collaboration.
+As immersive open worlds, mixed reality, and always-on companion agents move into production, computing extends to the device edge: terminals become intelligent nodes for local generation, environmental awareness, real-time decisions, and data collaboration. Conventional single-purpose architectures struggle to satisfy low latency, high availability, offline-first, and online evolution at once. Originally born out of the foundational R&D demands of the [ToWorld](https://github.com/TowayWorld/toworld) reality generation engine and evolving as an independent general-purpose data engine, ToStore was built for this—with a built-in Self-Routing distributed node architecture and multiple distributed primary-key algorithms, nodes are highly autonomous and elastically horizontally scalable. Use it as a local-first embedded database out of the box, or evolve into a cloud multi-node cluster with edge–cloud collaboration—providing a data foundation for LLM applications, multimodal interaction, short- and long-term agent memory, RAG, local knowledge bases, spatial modeling, and on-device AI collaboration.
 
 ## Key Features
 
@@ -92,7 +92,7 @@ dependencies:
 
 ### For AI Coding Assistants
 
-When generating ToStore client code with an AI assistant, give it the single-file corpus [`llms-full.txt`](llms-full.txt) — for example `@llms-full.txt` in the IDE, upload/paste the file, or index its [raw URL](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt) in the assistant's docs. That file carries API signatures, constraints, and anti-patterns so the model stays aligned with the real public surface. Discovery index: [`llms.txt`](llms.txt).
+When generating ToStore client code with an AI assistant, give it the single-file corpus [`llms-full.txt`](llms-full.txt) — for example `@llms-full.txt` in the IDE, upload/paste the file, or index its [raw URL](https://raw.githubusercontent.com/TowayWorld/tostore/main/llms-full.txt) in the assistant's docs. That file carries API signatures, constraints, and anti-patterns so the model stays aligned with the real public surface. Discovery index: [`llms.txt`](llms.txt).
 
 
 
@@ -2017,16 +2017,16 @@ Highlights from the 100K suite and **1e9**-record edge validation (3 rounds, sta
 Full charts and every operation: **[Benchmarks](doc/BENCHMARKS.md)**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
 </p>
 
-- **Basic performance demo** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): even on ordinary mobile devices, startup, paging, and retrieval stay smooth past 100 million records.
+- **Basic performance demo** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): even on ordinary mobile devices, startup, paging, and retrieval stay smooth past 100 million records.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
 </p>
 
-- **Disaster recovery stress test** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): under high-frequency writes, intentional crash/power-loss interruptions still recover quickly.
+- **Disaster recovery stress test** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): under high-frequency writes, intentional crash/power-loss interruptions still recover quickly.
 
 ### Experience Tips
 
@@ -2042,7 +2042,9 @@ If ToStore helps you, please give us a ⭐️ — it is one of the best ways to 
 ToStore is a continuously evolving modern data engine, and we warmly welcome community contributions.
 Whether it's fixing bugs, improving documentation, refining architecture, or proposing new ideas, you can participate via PR:
 
-- 🔗 **Submit PR**: [Pull Requests](https://github.com/tocreator/tostore/pulls)
-- 📖 **Repository**: [GitHub](https://github.com/tocreator/tostore)
-- 📢 **Issue Reporting**: [GitHub Issues](https://github.com/tocreator/tostore/issues)
-- 💬 **Technical Discussion**: [GitHub Discussions](https://github.com/tocreator/tostore/discussions)
+- 🔗 **Submit PR**: [Pull Requests](https://github.com/TowayWorld/tostore/pulls)
+- 📖 **Repository**: [GitHub](https://github.com/TowayWorld/tostore)
+- 📢 **Issue Reporting**: [GitHub Issues](https://github.com/TowayWorld/tostore/issues)
+- 💬 **Technical Discussion**: [GitHub Discussions](https://github.com/TowayWorld/tostore/discussions)
+
+> Interested in our open-source work and projects? We warmly welcome co-creation and collaboration — visit [Toway on GitHub](https://github.com/TowayWorld) to get in touch.

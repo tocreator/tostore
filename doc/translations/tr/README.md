@@ -42,7 +42,7 @@ ToStore, AGI çağı için yeni nesil bir veri motorudur; birleşik mimariyle ye
 
 Çalışma zamanı modellemesi ve engelsiz yürütme yolları mimari evrimi her zaman çevrimiçi tutar: bildirimsel şema değişiklikleri, anahtar rotasyonu ve büyük ölçekli yeniden yapılandırma kesintisiz tamamlanır. Özerk modelleme ve dinamik ajan belleği evriminin yanı sıra otomatik işletim, özerk evrim ve sürekli yinelemeyi destekler — hizmet kesintisi olmadan. ACID işlemleri, karmaşık ilişkisel sorgular (JOIN'ler, basamaklı yabancı anahtarlar), tablo düzeyinde TTL, kapasite tahliyesi (FIFO / LRU), toplama, atomik ifadeler, şifreleme, çoklu alan yalıtımı ve küresel paylaşım, kendi kendine iyileşme ve standartlaştırılmış durum kodu protokolü gibi kurumsal veritabanı yetenekleri sunar; yüksek eşzamanlı iş yükleri, sandbox simülasyonu ve çok kiracılı senaryoların yanı sıra ajanların bellek metabolizması, özne bilişsel yalıtımı ve kolektif bilgi paylaşımı, deterministik geri bildirim ve öz-düzeltme ihtiyaçlarına da doğal olarak uyum sağlar.
 
-Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş ajanlar üretime geçtikçe hesaplama cihaza uzanır: terminaller yerel üretim, çevre algılama, gerçek zamanlı karar ve veri işbirliği için akıllı düğümler olur. Geleneksel tek amaçlı mimariler düşük gecikme, yüksek kullanılabilirlik, çevrimdışı öncelik ve çevrimiçi evrimi aynı anda karşılamakta zorlanır. Başlangıçta gerçeklik üretim motoru [ToWorld](https://github.com/tocreator/toworld)'ün temel Ar-Ge gereksinimlerinden doğan ve bağımsız genel amaçlı bir veri motoru olarak sürekli gelişen ToStore bunun için tasarlandı — Self-Routing dağıtık düğüm mimarisi ve birden fazla dağıtık birincil anahtar algoritmasıyla düğümler yüksek özerklikte ve esnek yatay ölçeklenebilir. Yerel öncelikli gömülü veritabanı olarak hemen kullanın veya uç–bulut işbirlikli bulut çok düğümlü kümeye evriltin — LLM uygulamaları, çok kipli etkileşim, kısa ve uzun vadeli ajan belleği, RAG, yerel bilgi tabanları, uzamsal modelleme ve cihaz içi yapay zekâ özerk işbirliği için veri temeli.
+Sürükleyici açık dünyalar, karma gerçeklik ve her zaman yanındaki yoldaş ajanlar üretime geçtikçe hesaplama cihaza uzanır: terminaller yerel üretim, çevre algılama, gerçek zamanlı karar ve veri işbirliği için akıllı düğümler olur. Geleneksel tek amaçlı mimariler düşük gecikme, yüksek kullanılabilirlik, çevrimdışı öncelik ve çevrimiçi evrimi aynı anda karşılamakta zorlanır. Başlangıçta gerçeklik üretim motoru [ToWorld](https://github.com/TowayWorld/toworld)'ün temel Ar-Ge gereksinimlerinden doğan ve bağımsız genel amaçlı bir veri motoru olarak sürekli gelişen ToStore bunun için tasarlandı — Self-Routing dağıtık düğüm mimarisi ve birden fazla dağıtık birincil anahtar algoritmasıyla düğümler yüksek özerklikte ve esnek yatay ölçeklenebilir. Yerel öncelikli gömülü veritabanı olarak hemen kullanın veya uç–bulut işbirlikli bulut çok düğümlü kümeye evriltin — LLM uygulamaları, çok kipli etkileşim, kısa ve uzun vadeli ajan belleği, RAG, yerel bilgi tabanları, uzamsal modelleme ve cihaz içi yapay zekâ özerk işbirliği için veri temeli.
 
 ## <a id="key-features"></a>Temel Özellikler
 
@@ -92,7 +92,7 @@ dependencies:
 
 ### For AI Coding Assistants
 
-ToStore istemci kodunu bir YZ asistanıyla üretirken, tek dosyalık derlemeyi [`llms-full.txt`](../../../llms-full.txt) asistanına verin — örneğin IDE'de `@llms-full.txt`, dosyayı yükleyin/yapıştırın veya [raw URL](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt) adresini asistan belgelerine ekleyin. Gerçek genel API yüzeyine uyum için imzalar, kısıtlar ve anti-örüntüler içerir. Dizin: [`llms.txt`](../../../llms.txt).
+ToStore istemci kodunu bir YZ asistanıyla üretirken, tek dosyalık derlemeyi [`llms-full.txt`](../../../llms-full.txt) asistanına verin — örneğin IDE'de `@llms-full.txt`, dosyayı yükleyin/yapıştırın veya [raw URL](https://raw.githubusercontent.com/TowayWorld/tostore/main/llms-full.txt) adresini asistan belgelerine ekleyin. Gerçek genel API yüzeyine uyum için imzalar, kısıtlar ve anti-örüntüler içerir. Dizin: [`llms.txt`](../../../llms.txt).
 
 ## <a id="quick-start"></a>Hızlı Başlangıç
 
@@ -2011,16 +2011,16 @@ final db = await ToStore.open(
 Tam grafikler ve tüm işlemler: **[Benchmarks](../../BENCHMARKS.md)**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
 </p>
 
-- **Temel performans demosu** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): GIF önizlemesi her şeyi göstermeyebilir. Gösterimin tamamı için lütfen videoyu açın. Sıradan mobil cihazlarda bile, veri kümesi 100 milyon kaydı aştığında bile başlatma, sayfalama ve alma işlemleri istikrarlı ve sorunsuz kalır.
+- **Temel performans demosu** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): GIF önizlemesi her şeyi göstermeyebilir. Gösterimin tamamı için lütfen videoyu açın. Sıradan mobil cihazlarda bile, veri kümesi 100 milyon kaydı aştığında bile başlatma, sayfalama ve alma işlemleri istikrarlı ve sorunsuz kalır.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
 </p>
 
-- **Olağanüstü durum kurtarma stres testi** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): yüksek frekanslı yazmalar sırasında, çökmeleri ve elektrik kesintilerini simüle etmek için süreç kasıtlı olarak tekrar tekrar kesintiye uğrar. ToStore hızlı bir şekilde kurtarılabilir.
+- **Olağanüstü durum kurtarma stres testi** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): yüksek frekanslı yazmalar sırasında, çökmeleri ve elektrik kesintilerini simüle etmek için süreç kasıtlı olarak tekrar tekrar kesintiye uğrar. ToStore hızlı bir şekilde kurtarılabilir.
 
 
 ### Deneyim İpuçları
@@ -2037,9 +2037,9 @@ ToStore size yardımcı oluyorsa lütfen bize bir ⭐️ verin, bu projeyi deste
 ToStore sürekli gelişen modern bir veri motorudur ve topluluk katkılarını içtenlikle karşılıyoruz.
 İster hata düzeltme, ister belge iyileştirme, mimari geliştirme veya yeni fikir önerme olsun, PR aracılığıyla katılabilirsiniz:
 
-- 🔗 **PR Gönder**: [Pull Requests](https://github.com/tocreator/tostore/pulls)
-- 📖 **Depo**: [GitHub](https://github.com/tocreator/tostore)
-- 📢 **Sorun Bildirme**: [GitHub Issues](https://github.com/tocreator/tostore/issues)
-- 💬 **Teknik Tartışma**: [GitHub Discussions](https://github.com/tocreator/tostore/discussions)
+- 🔗 **PR Gönder**: [Pull Requests](https://github.com/TowayWorld/tostore/pulls)
+- 📖 **Depo**: [GitHub](https://github.com/TowayWorld/tostore)
+- 📢 **Sorun Bildirme**: [GitHub Issues](https://github.com/TowayWorld/tostore/issues)
+- 💬 **Teknik Tartışma**: [GitHub Discussions](https://github.com/TowayWorld/tostore/discussions)
 
-
+> Açık kaynak çalışmalarımız ve projelerimiz ilginizi çekiyor mu? Birlikte üretimi ve iş birliğini memnuniyetle karşılıyoruz — iletişime geçmek için [Toway (GitHub)](https://github.com/TowayWorld) sayfasını ziyaret edin.

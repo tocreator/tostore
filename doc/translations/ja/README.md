@@ -42,7 +42,7 @@ ToStore は AGI 時代に向けた次世代データエンジンであり、一�
 
 ランタイムモデリングと非ブロッキング実行パスにより、アーキテクチャの進化は常にオンラインです。宣言的スキーマ変更、鍵ローテーション、大規模データリファクタリングはすべて無停止で完了します。自律モデリングと動的なエージェントメモリ進化、ならびに自動運用・自律進化・継続的イテレーションを支え、サービスは中断しません。ACID トランザクション、複雑な関係クエリ（JOIN、カスケード外部キー）、テーブルレベル TTL、容量淘汰（FIFO / LRU）、集計、アトミック式、暗号化、マルチスペース分離とグローバル共有、自己修復、標準化ステータスコードプロトコルなどエンタープライズ級データベース能力を備え、高並行業務、サンドボックス検証、マルチテナントに対応しつつ、エージェントの記憶代謝、主体認知の隔離と集団知識の共有、確定的フィードバック、自己訂正といった基盤要件にも自然に適合します。
 
-没入型オープンワールド、虚実融合、常時伴走エージェントなどのフロンティア領域が現実化するにつれ、計算は端末側へ延び、端末は局所生成・環境認識・リアルタイム意思決定・データ連携を担う知能ノードになります。従来の単一用途アーキテクチャでは低遅延・高可用性・オフライン優先・オンライン進化を同時に満たしにくい——リアリティ生成エンジン [ToWorld](https://github.com/tocreator/toworld) の基盤研究開発ニーズから生まれ、独立した汎用データエンジンとして継続的に進化しているのが ToStore です。Self-Routing 分散ノードアーキテクチャと複数の分散主キーアルゴリズムを内蔵し、ノードは高度に自律し弾性的に水平拡張できます。ローカル優先の組み込みデータベースとしてすぐに使え、クラウドのマルチノードクラスタやエッジ・クラウド連携へも進化でき、LLM アプリ、マルチモーダル対話、短長期エージェントメモリ、RAG、ローカル知識ベース、空間モデリング、オンデバイス AI 自律連携などのデータ基盤となります。
+没入型オープンワールド、虚実融合、常時伴走エージェントなどのフロンティア領域が現実化するにつれ、計算は端末側へ延び、端末は局所生成・環境認識・リアルタイム意思決定・データ連携を担う知能ノードになります。従来の単一用途アーキテクチャでは低遅延・高可用性・オフライン優先・オンライン進化を同時に満たしにくい——リアリティ生成エンジン [ToWorld](https://github.com/TowayWorld/toworld) の基盤研究開発ニーズから生まれ、独立した汎用データエンジンとして継続的に進化しているのが ToStore です。Self-Routing 分散ノードアーキテクチャと複数の分散主キーアルゴリズムを内蔵し、ノードは高度に自律し弾性的に水平拡張できます。ローカル優先の組み込みデータベースとしてすぐに使え、クラウドのマルチノードクラスタやエッジ・クラウド連携へも進化でき、LLM アプリ、マルチモーダル対話、短長期エージェントメモリ、RAG、ローカル知識ベース、空間モデリング、オンデバイス AI 自律連携などのデータ基盤となります。
 
 ## <a id="key-features"></a>主な機能
 
@@ -92,7 +92,7 @@ dependencies:
 
 ### For AI Coding Assistants
 
-AI アシスタントで ToStore のクライアントコードを生成する場合は、単一ファイルの仕様 [`llms-full.txt`](../../../llms-full.txt) を渡してください。IDE で `@llms-full.txt`、ファイルのアップロード/貼り付け、または [raw URL](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt) をアシスタントのドキュメントに登録する方法があります。API シグネチャ、制約、アンチパターンが含まれ、公開 API に沿った出力を助けます。索引：[`llms.txt`](../../../llms.txt)。
+AI アシスタントで ToStore のクライアントコードを生成する場合は、単一ファイルの仕様 [`llms-full.txt`](../../../llms-full.txt) を渡してください。IDE で `@llms-full.txt`、ファイルのアップロード/貼り付け、または [raw URL](https://raw.githubusercontent.com/TowayWorld/tostore/main/llms-full.txt) をアシスタントのドキュメントに登録する方法があります。API シグネチャ、制約、アンチパターンが含まれ、公開 API に沿った出力を助けます。索引：[`llms.txt`](../../../llms.txt)。
 
 ## <a id="quick-start"></a>クイックスタート
 
@@ -2011,16 +2011,16 @@ final db = await ToStore.open(
 詳細チャートと全項目: **[Benchmarks](../../BENCHMARKS.md)**。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore Basic Performance Demo" width="320" />
 </p>
 
-- **基本パフォーマンス デモ** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): GIF プレビューにはすべてが表示されない場合があります。完全なデモンストレーションについてはビデオを開いてください。通常のモバイル デバイスでも、データセットが 1 億レコードを超えても、起動、ページング、検索が安定してスムーズに行われます。
+- **基本パフォーマンス デモ** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>): GIF プレビューにはすべてが表示されない場合があります。完全なデモンストレーションについてはビデオを開いてください。通常のモバイル デバイスでも、データセットが 1 億レコードを超えても、起動、ページング、検索が安定してスムーズに行われます。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
 </p>
 
-- **災害復旧ストレス テスト** (<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): 高頻度の書き込み中に、クラッシュや電源障害をシミュレートするために、プロセスが意図的に何度も中断されます。 ToStore は迅速に回復できます。
+- **災害復旧ストレス テスト** (<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>): 高頻度の書き込み中に、クラッシュや電源障害をシミュレートするために、プロセスが意図的に何度も中断されます。 ToStore は迅速に回復できます。
 
 
 ### 体験のヒント
@@ -2037,9 +2037,9 @@ ToStore がお役に立てましたら、ぜひ ⭐️ をお願いします。�
 ToStore は継続的に進化し続ける現代のデータエンジンであり、コミュニティからの貢献を心より歓迎します。
 バグ修正、ドキュメント改善、アーキテクチャの改良、新しいアイデアの提案など、PR を通じてご参加ください：
 
-- 🔗 **PR 提出**: [Pull Requests](https://github.com/tocreator/tostore/pulls)
-- 📖 **リポジトリ**: [GitHub](https://github.com/tocreator/tostore)
-- 📢 **問題報告**: [GitHub Issues](https://github.com/tocreator/tostore/issues)
-- 💬 **技術的なディスカッション**: [GitHub Discussions](https://github.com/tocreator/tostore/discussions)
+- 🔗 **PR 提出**: [Pull Requests](https://github.com/TowayWorld/tostore/pulls)
+- 📖 **リポジトリ**: [GitHub](https://github.com/TowayWorld/tostore)
+- 📢 **問題報告**: [GitHub Issues](https://github.com/TowayWorld/tostore/issues)
+- 💬 **技術的なディスカッション**: [GitHub Discussions](https://github.com/TowayWorld/tostore/discussions)
 
-
+> 私たちのオープンソース活動やプロジェクトにご興味をお持ちですか？共創やコラボレーションを心より歓迎します——ご連絡は [Toway (GitHub)](https://github.com/TowayWorld) をご覧ください。

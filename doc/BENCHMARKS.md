@@ -7,7 +7,7 @@ Quantitative results from the built-in benchmark suite. For product overview and
 **Device**: ThinkPad W530 · **Scale**: 100000 records · **Iterations**: 3 rounds · **Durability**: standard · **Date**: 2026-10-08
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/tostore_benchmark_results.png" alt="ToStore Benchmark Results" width="920" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/tostore_benchmark_results.png" alt="ToStore Benchmark Results" width="920" />
 </p>
 
 ### Results
@@ -46,15 +46,15 @@ Run the benchmark suite from the `example` app. Prefer **release** builds — de
 Separate from the 100K suite above. Edge runs at **1e9**-record scale; cold start stays **~35 ms** regardless of data scale.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore large-scale edge demo" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore large-scale edge demo" width="320" />
 </p>
 
-- Full video: <a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a> — startup, paging, and retrieval on ordinary devices under very large datasets.
+- Full video: <a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a> — startup, paging, and retrieval on ordinary devices under very large datasets.
 
 ## Disaster recovery
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore Disaster Recovery Stress Test" width="320" />
 </p>
 
-- Full video: <a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a> — under high-frequency writes, intentional crash/power-loss interruptions still recover quickly.
+- Full video: <a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a> — under high-frequency writes, intentional crash/power-loss interruptions still recover quickly.

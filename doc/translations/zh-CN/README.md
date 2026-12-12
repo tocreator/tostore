@@ -49,7 +49,7 @@ ToStore 是面向 AGI 时代的新一代数据引擎，以一体化架构覆盖�
 
 运行态建模与非阻塞执行路径，架构演进全程在线：表结构声明式变更、密钥轮换、海量数据重构均可在线无感完成。支撑自主建模与动态智能体记忆演化，以及自动化运维、自主演进与持续迭代需求，服务不中断。兼具 ACID 事务、复杂关系查询（JOIN、级联外键）、表级 TTL、容量淘汰（FIFO / LRU）、聚合计算、原子性表达式、加密保护、多空间隔离与全局共享、故障自愈及标准化状态码协议等工业级数据库能力，兼顾高并发业务、沙箱推演、多租户场景，也天然契合智能体对记忆代谢、主体认知隔离与群体知识共享、确定性反馈和自纠错的底层诉求。
 
-随着沉浸式开放世界、虚实融合、全天候伴生智能体等前沿领域的落地，计算向端侧延伸，终端成为局部生成、环境感知、实时决策与数据协同的智能节点，传统单一架构难以同时满足低延迟、高可用、离线优先、在线演进等诉求。ToStore 最初源于现实生成引擎 [ToWorld](https://github.com/tocreator/toworld) 的底层研发需求，并作为独立通用数据引擎持续演进，内建自寻径分布式节点架构（Self-Routing）与多种分布式主键算法，节点高度自治、可弹性水平扩展——既可作为本地优先的嵌入式数据库开箱即用，也可演进为云端多节点集群与边云协同，为 LLM 应用、多模态交互、长短期智能体记忆、RAG 检索增强生成、本地知识库、空间建模及端侧 AI 自主协同等场景提供数据基座。
+随着沉浸式开放世界、虚实融合、全天候伴生智能体等前沿领域的落地，计算向端侧延伸，终端成为局部生成、环境感知、实时决策与数据协同的智能节点，传统单一架构难以同时满足低延迟、高可用、离线优先、在线演进等诉求。ToStore 最初源于现实生成引擎 [ToWorld](https://github.com/TowayWorld/toworld) 的底层研发需求，并作为独立通用数据引擎持续演进，内建自寻径分布式节点架构（Self-Routing）与多种分布式主键算法，节点高度自治、可弹性水平扩展——既可作为本地优先的嵌入式数据库开箱即用，也可演进为云端多节点集群与边云协同，为 LLM 应用、多模态交互、长短期智能体记忆、RAG 检索增强生成、本地知识库、空间建模及端侧 AI 自主协同等场景提供数据基座。
 
 
 ## <a id="key-features"></a>核心特性
@@ -101,7 +101,7 @@ dependencies:
 
 ### For AI Coding Assistants
 
-使用 AI 助手生成 ToStore 客户端代码时，请向其提供单文件规范 [`llms-full.txt`](../../../llms-full.txt)——例如在 IDE 中 `@llms-full.txt`、上传或粘贴该文件，或将其 [raw URL](https://raw.githubusercontent.com/tocreator/tostore/main/llms-full.txt) 加入助手的文档索引。该文件包含 API 签名、约束与反模式，有助于模型对齐真实的公开接口。发现索引：[`llms.txt`](../../../llms.txt)。
+使用 AI 助手生成 ToStore 客户端代码时，请向其提供单文件规范 [`llms-full.txt`](../../../llms-full.txt)——例如在 IDE 中 `@llms-full.txt`、上传或粘贴该文件，或将其 [raw URL](https://raw.githubusercontent.com/TowayWorld/tostore/main/llms-full.txt) 加入助手的文档索引。该文件包含 API 签名、约束与反模式，有助于模型对齐真实的公开接口。发现索引：[`llms.txt`](../../../llms.txt)。
 
 ## <a id="quick-start"></a>快速开始
 
@@ -2045,16 +2045,16 @@ final db = await ToStore.open(
 完整图表与全部操作项见 **[基准测试](../../BENCHMARKS.md)**。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore 基础性能演示" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.gif" alt="ToStore 基础性能演示" width="320" />
 </p>
 
-- **基础性能演示**（<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>）：普通手机上，数据量过亿时启动、翻页与检索仍保持稳定顺滑。
+- **基础性能演示**（<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/basic-demo.mp4" target="_blank" rel="noopener">basic-demo.mp4</a>）：普通手机上，数据量过亿时启动、翻页与检索仍保持稳定顺滑。
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore 灾难恢复压力测试" width="320" />
+  <img src="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.gif" alt="ToStore 灾难恢复压力测试" width="320" />
 </p>
 
-- **灾难恢复压力测试**（<a href="https://raw.githubusercontent.com/tocreator/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>）：高频写入下反复中断进程模拟崩溃/断电，仍可快速自恢复。
+- **灾难恢复压力测试**（<a href="https://raw.githubusercontent.com/TowayWorld/.toway-assets/main/tostore/disaster-recovery.mp4" target="_blank" rel="noopener">disaster-recovery.mp4</a>）：高频写入下反复中断进程模拟崩溃/断电，仍可快速自恢复。
 
 ### 体验建议
 
@@ -2072,10 +2072,12 @@ final db = await ToStore.open(
 ToStore 是一个持续演进的现代数据引擎，我们非常欢迎社区参与贡献。
 无论是修复 bug、优化文档、改进架构，还是提出新想法，都可以通过 PR 参与：
 
-- 🔗 **提交 PR**：[Pull Requests](https://github.com/tocreator/tostore/pulls)
-- 📖 **仓库**：[GitHub](https://github.com/tocreator/tostore)
-- 📢 **问题反馈**：[GitHub Issues](https://github.com/tocreator/tostore/issues)
-- 💬 **技术讨论**：[GitHub Discussions](https://github.com/tocreator/tostore/discussions)
+- 🔗 **提交 PR**：[Pull Requests](https://github.com/TowayWorld/tostore/pulls)
+- 📖 **仓库**：[GitHub](https://github.com/TowayWorld/tostore)
+- 📢 **问题反馈**：[GitHub Issues](https://github.com/TowayWorld/tostore/issues)
+- 💬 **技术讨论**：[GitHub Discussions](https://github.com/TowayWorld/tostore/discussions)
+
+> 如果你对我们的开源及项目感兴趣，非常欢迎共创或合作——欢迎访问 [Toway (GitHub)](https://github.com/TowayWorld) 与我们联系。
 
 
 

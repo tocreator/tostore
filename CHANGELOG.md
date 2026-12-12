@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 3.6.6
+
+### Changed
+- Updated Web conditional imports to the modern standard for Flutter 3.52+ compatibility, replacing deprecated legacy Web JS conditional imports.
+- Updated repository URLs to the TowayWorld GitHub organization and license copyright to `toway.world`.
+
 ## 3.6.5
 
 ### Added
